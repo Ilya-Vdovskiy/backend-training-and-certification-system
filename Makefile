@@ -18,3 +18,17 @@ env-cleanup:
 	else \
 		echo "Env cleanup cancelled"; \
 	fi
+
+migrate-create:
+	@if [ -z "$(seq)" ]; then \
+		echo "A required parameter \"seq\" is missing."; \
+		echo ""; \
+		echo "Example: make migrate-create seq=init"; \
+		echo ""; \
+		exit 1; \
+	fi; \
+	docker compose run --rm postgres-migrate \
+		create \
+		-ext sql \
+		-dir /migrations \
+		-seq "$(seq)"
