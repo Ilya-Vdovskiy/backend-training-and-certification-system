@@ -19,6 +19,12 @@ env-cleanup:
 		echo "Env cleanup cancelled"; \
 	fi
 
+env-port-forwarder-up:
+	@docker compose up -d port-forwarder
+
+env-port-forwarder-down:
+	@docker compose down port-forwarder
+
 migrate-create:
 	@if [ -z "$(seq)" ]; then \
 		echo "A required parameter \"seq\" is missing."; \
