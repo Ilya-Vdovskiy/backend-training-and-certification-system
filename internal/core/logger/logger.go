@@ -1,6 +1,7 @@
 package core_logger
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,11 +24,11 @@ func NewLogger(config Config) (*Logger, error) {
 		return nil, fmt.Errorf("unmarshal log level: %w", err)
 	}
 
-	if err := os.Mkdir(config.Folder, 0755); err != nil {
+	if err := os.MkdirAll(config.Folder, 0755); err != nil {
 		return nil, fmt.Errorf("mkdir log folder: %w", err)
 	}
 
-	timestamp := time.Now().UTC().Format("2026-01-01T10-10-10.00000")
+	timestamp := time.Now().UTC().Format("2006-01-02T15-04-05.00000")
 
 	logFilePath := filepath.Join(
 		config.Folder,
@@ -41,7 +42,7 @@ func NewLogger(config Config) (*Logger, error) {
 	}
 
 	zapConfig := zap.NewDevelopmentEncoderConfig()
-	zapConfig.EncodeTime = zapcore.TimeEncoderOfLayout("2026-01-01T10:10:10.00000")
+	zapConfig.EncodeTime = zapcore.TimeEncoderOfLayout("2006-01-02T15:04:05.00000")
 
 	zapEncoder := zapcore.NewConsoleEncoder(zapConfig)
 
@@ -58,8 +59,25 @@ func NewLogger(config Config) (*Logger, error) {
 	}, nil
 }
 
+func (l *Logger) With(filed ...zap.Field) *Logger {
+	return &Logger{
+		Logger: l.Logger.With(filed...),
+		file:   l.file,
+	}
+}
+
 func (l *Logger) Close() {
 	if err := l.file.Close(); err != nil {
 		fmt.Println("failed to close application logger: %w", err)
 	}
+}
+
+func FromContext(ctx context.Context) *Logger {
+	log, ok := ctx.Value("log").(*Logger)
+
+	if !ok {
+		panic("no logger in context")
+	}
+
+	return log
 }
