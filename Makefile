@@ -57,3 +57,8 @@ migrate-up:
 
 migrate-down:
 	@make migrate-action action=down
+
+backend-system-run:
+	@export LOGGER_FOLDER=${PROJECT_ROOT}/out/logs && \
+	export POSTGRES_HOST=localhost && \
+	go run cmd/main.go

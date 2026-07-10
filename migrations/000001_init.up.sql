@@ -6,7 +6,7 @@ SET search_path TO lmsapp, public;
 
 CREATE TABLE restaurants (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    name         VARCHAR(50)  NOT NULL,
+    name         VARCHAR(100)  NOT NULL,
     email        VARCHAR(100) NOT NULL UNIQUE CHECK (
         email ~* '^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$'
     ),
@@ -45,9 +45,8 @@ CREATE TABLE subdivisions (
     UNIQUE (id, restaurant_id),
 
     CHECK (
-        is_active = false
-        OR
-        archived_at IS NULL
+        (is_active = true AND archived_at IS NULL) OR
+        (is_active = false AND archived_at IS NOT NULL)
     )
 );
 
