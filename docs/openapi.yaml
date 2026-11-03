@@ -1,0 +1,1064 @@
+openapi: 3.1.0
+info:
+  title: Venue Training Admin API
+  version: 1.0.0
+  description: Админский API системы обучения для общественных заведений.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: Auth
+  - name: Organizations
+  - name: Subdivisions
+  - name: Users
+  - name: Media
+  - name: Knowledge
+  - name: Courses
+  - name: Exams
+  - name: Assignments
+  - name: Analytics
+  - name: Settings
+paths:
+  /healthz:
+    get:
+      operationId: health
+      security: []
+      responses: { '204': { description: Process is alive } }
+  /readyz:
+    get:
+      operationId: readiness
+      security: []
+      responses: { '204': { description: Database is reachable }, '503': { description: Unavailable } }
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password]
+              properties:
+                login: { type: string, minLength: 3, maxLength: 100 }
+                password: { type: string }
+      responses:
+        '200':
+          description: Access token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, token_type, expires_in]
+                properties:
+                  access_token: { type: string }
+                  token_type: { type: string, const: Bearer }
+                  expires_in: { type: integer, description: Seconds until expiry }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/me:
+    get:
+      tags: [Auth]
+      operationId: currentAdmin
+      responses:
+        '200':
+          description: Current administrator
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CurrentAdmin' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/change-password:
+    post:
+      tags: [Auth]
+      operationId: changePassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 12, maxLength: 72 }
+      responses:
+        '204': { description: Password changed; previous token revoked }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /admin/organizations:
+    get:
+      tags: [Organizations]
+      operationId: listOrganizations
+      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      responses:
+        '200': { description: Organizations, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Organization' } } } } }
+    post:
+      tags: [Organizations]
+      operationId: createOrganization
+      description: super_admin only
+      requestBody: { $ref: '#/components/requestBodies/Organization' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Organization' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /admin/organizations/{id}:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    get:
+      tags: [Organizations]
+      operationId: getOrganization
+      responses:
+        '200': { description: Organization, content: { application/json: { schema: { $ref: '#/components/schemas/Organization' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Organizations]
+      operationId: updateOrganization
+      requestBody: { $ref: '#/components/requestBodies/OrganizationPatch' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Organization' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Organizations]
+      operationId: deactivateOrganization
+      description: super_admin only; soft deactivation
+      responses:
+        '200': { description: Deactivated, content: { application/json: { schema: { $ref: '#/components/schemas/Organization' } } } }
+  /admin/organizations/{id}/activate:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    post:
+      tags: [Organizations]
+      operationId: activateOrganization
+      description: super_admin only
+      responses:
+        '200': { description: Activated, content: { application/json: { schema: { $ref: '#/components/schemas/Organization' } } } }
+  /admin/organizations/{id}/initial-admin:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    post:
+      tags: [Organizations]
+      operationId: createInitialOrganizationAdmin
+      description: super_admin only; creates the first tenant administrator and subdivision in one transaction.
+      requestBody: { $ref: '#/components/requestBodies/InitialAdmin' }
+      responses:
+        '201': { description: Initial administrator created, content: { application/json: { schema: { $ref: '#/components/schemas/InitialAdminResult' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /admin/subdivisions:
+    get:
+      tags: [Subdivisions]
+      operationId: listSubdivisions
+      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      responses:
+        '200': { description: Subdivisions, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Subdivision' } } } } }
+    post:
+      tags: [Subdivisions]
+      operationId: createSubdivision
+      description: admin or super_admin
+      requestBody: { $ref: '#/components/requestBodies/Subdivision' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Subdivision' } } } }
+  /admin/subdivisions/{id}:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    get:
+      tags: [Subdivisions]
+      operationId: getSubdivision
+      responses:
+        '200': { description: Subdivision, content: { application/json: { schema: { $ref: '#/components/schemas/Subdivision' } } } }
+    patch:
+      tags: [Subdivisions]
+      operationId: updateSubdivision
+      description: admin or super_admin
+      requestBody: { $ref: '#/components/requestBodies/SubdivisionPatch' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Subdivision' } } } }
+    delete:
+      tags: [Subdivisions]
+      operationId: archiveSubdivision
+      description: admin or super_admin; conflicts if active users remain
+      responses: { '204': { description: Archived }, '409': { $ref: '#/components/responses/Conflict' } }
+  /admin/users:
+    get:
+      tags: [Users]
+      operationId: listUsers
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Offset' }
+        - { name: q, in: query, schema: { type: string, maxLength: 100 }, description: Search name, email, and position }
+        - { name: role, in: query, schema: { type: string, enum: [super_admin, admin, manager, employee] } }
+        - { name: status, in: query, schema: { type: string, enum: [active, training, vacation, blocked, archived] } }
+        - { name: subdivision_id, in: query, schema: { $ref: '#/components/schemas/ID' } }
+      responses:
+        '200': { description: Users, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/User' } } } } }
+    post:
+      tags: [Users]
+      operationId: createUser
+      requestBody: { $ref: '#/components/requestBodies/UserCreate' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+  /admin/users/{id}:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    get:
+      tags: [Users]
+      operationId: getUser
+      responses:
+        '200': { description: User, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+    patch:
+      tags: [Users]
+      operationId: updateUser
+      requestBody: { $ref: '#/components/requestBodies/UserPatch' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+    delete:
+      tags: [Users]
+      operationId: archiveUser
+      responses: { '204': { description: Archived } }
+  /admin/users/{id}/credentials:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    patch:
+      tags: [Users]
+      operationId: resetUserCredentials
+      requestBody: { $ref: '#/components/requestBodies/Credentials' }
+      responses: { '204': { description: Credentials changed; prior token revoked } }
+  /admin/users/{id}/progress:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    get:
+      tags: [Users]
+      operationId: getUserProgress
+      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      responses:
+        '200': { description: Course progress and latest exam results, content: { application/json: { schema: { $ref: '#/components/schemas/UserProgress' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/media:
+    get:
+      tags: [Media]
+      operationId: listMedia
+      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      responses:
+        '200': { description: Media list, content: { application/json: { schema: { $ref: '#/components/schemas/MediaList' } } } }
+    post:
+      tags: [Media]
+      operationId: createMedia
+      requestBody: { $ref: '#/components/requestBodies/Media' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Media' } } } }
+  /admin/media/{id}:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    get:
+      tags: [Media]
+      operationId: getMedia
+      responses:
+        '200': { description: Media asset, content: { application/json: { schema: { $ref: '#/components/schemas/Media' } } } }
+    delete:
+      tags: [Media]
+      operationId: deleteMedia
+      responses: { '204': { description: Deleted }, '409': { $ref: '#/components/responses/Conflict' } }
+  /admin/collections:
+    get:
+      tags: [Knowledge]
+      operationId: listCollections
+      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      responses:
+        '200': { description: Collections, content: { application/json: { schema: { $ref: '#/components/schemas/CollectionList' } } } }
+    post:
+      tags: [Knowledge]
+      operationId: createCollection
+      requestBody: { $ref: '#/components/requestBodies/Collection' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Collection' } } } }
+  /admin/collections/{id}:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    get:
+      tags: [Knowledge]
+      operationId: getCollection
+      responses:
+        '200': { description: Collection, content: { application/json: { schema: { $ref: '#/components/schemas/Collection' } } } }
+    put:
+      tags: [Knowledge]
+      operationId: replaceCollection
+      requestBody: { $ref: '#/components/requestBodies/Collection' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Collection' } } } }
+    delete:
+      tags: [Knowledge]
+      operationId: archiveCollection
+      responses:
+        '200': { description: Archived, content: { application/json: { schema: { $ref: '#/components/schemas/Collection' } } } }
+  /admin/collections/{id}/archive:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    post:
+      tags: [Knowledge]
+      operationId: archiveCollectionPost
+      responses:
+        '200': { description: Archived, content: { application/json: { schema: { $ref: '#/components/schemas/Collection' } } } }
+  /admin/collections/{id}/items:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    get:
+      tags: [Knowledge]
+      operationId: listCollectionItems
+      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      responses:
+        '200': { description: Items, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeItemList' } } } }
+    post:
+      tags: [Knowledge]
+      operationId: createCollectionItem
+      requestBody: { $ref: '#/components/requestBodies/KnowledgeItem' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeItem' } } } }
+  /admin/collections/{id}/items/{item_id}:
+    parameters: [{ $ref: '#/components/parameters/ID' }, { $ref: '#/components/parameters/ItemID' }]
+    get:
+      tags: [Knowledge]
+      operationId: getCollectionItem
+      responses:
+        '200': { description: Item, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeItem' } } } }
+    put:
+      tags: [Knowledge]
+      operationId: replaceCollectionItem
+      requestBody: { $ref: '#/components/requestBodies/KnowledgeItem' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeItem' } } } }
+    delete:
+      tags: [Knowledge]
+      operationId: deleteCollectionItem
+      responses: { '204': { description: Deleted } }
+  /admin/courses:
+    get:
+      tags: [Courses]
+      operationId: listCourses
+      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      responses:
+        '200': { description: Courses, content: { application/json: { schema: { $ref: '#/components/schemas/CourseList' } } } }
+    post:
+      tags: [Courses]
+      operationId: createCourse
+      requestBody: { $ref: '#/components/requestBodies/Course' }
+      responses:
+        '201': { description: Created draft, content: { application/json: { schema: { $ref: '#/components/schemas/Course' } } } }
+  /admin/courses/{id}:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    get:
+      tags: [Courses]
+      operationId: getCourse
+      responses:
+        '200': { description: Full course, content: { application/json: { schema: { $ref: '#/components/schemas/Course' } } } }
+    put:
+      tags: [Courses]
+      operationId: replaceCourse
+      description: Replaces modules and blocks transactionally. Returns 409 if used content would be changed.
+      requestBody: { $ref: '#/components/requestBodies/Course' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Course' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Courses]
+      operationId: archiveCourse
+      responses: { '200': { description: Archived, content: { application/json: { schema: { $ref: '#/components/schemas/Course' } } } } }
+  /admin/courses/{id}/publish:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    post:
+      tags: [Courses]
+      operationId: publishCourse
+      responses: { '200': { description: Published, content: { application/json: { schema: { $ref: '#/components/schemas/Course' } } } } }
+  /admin/courses/{id}/archive:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    post:
+      tags: [Courses]
+      operationId: archiveCoursePost
+      responses: { '200': { description: Archived, content: { application/json: { schema: { $ref: '#/components/schemas/Course' } } } } }
+  /admin/exams:
+    get:
+      tags: [Exams]
+      operationId: listExams
+      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }, { name: course_id, in: query, schema: { $ref: '#/components/schemas/ID' } }]
+      responses:
+        '200': { description: Exams, content: { application/json: { schema: { $ref: '#/components/schemas/ExamList' } } } }
+    post:
+      tags: [Exams]
+      operationId: createExam
+      requestBody: { $ref: '#/components/requestBodies/Exam' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Exam' } } } }
+  /admin/exams/{id}:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    get:
+      tags: [Exams]
+      operationId: getExam
+      responses:
+        '200': { description: Full exam, content: { application/json: { schema: { $ref: '#/components/schemas/Exam' } } } }
+    put:
+      tags: [Exams]
+      operationId: replaceExam
+      requestBody: { $ref: '#/components/requestBodies/Exam' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Exam' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Exams]
+      operationId: deactivateExam
+      responses: { '200': { description: Deactivated, content: { application/json: { schema: { $ref: '#/components/schemas/Exam' } } } } }
+  /admin/exams/{id}/activate:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    post:
+      tags: [Exams]
+      operationId: activateExam
+      responses: { '200': { description: Activated, content: { application/json: { schema: { $ref: '#/components/schemas/Exam' } } } } }
+  /admin/exams/{id}/archive:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    post:
+      tags: [Exams]
+      operationId: archiveExam
+      responses: { '200': { description: Deactivated, content: { application/json: { schema: { $ref: '#/components/schemas/Exam' } } } } }
+  /admin/assignments:
+    get:
+      tags: [Assignments]
+      operationId: listAssignments
+      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      responses:
+        '200': { description: Assignments, content: { application/json: { schema: { $ref: '#/components/schemas/AssignmentList' } } } }
+    post:
+      tags: [Assignments]
+      operationId: createAssignment
+      requestBody: { $ref: '#/components/requestBodies/Assignment' }
+      responses:
+        '201': { description: Assigned, content: { application/json: { schema: { $ref: '#/components/schemas/Assignment' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /admin/assignments/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/ID' }]
+    post:
+      tags: [Assignments]
+      operationId: cancelAssignment
+      responses: { '200': { description: Cancelled, content: { application/json: { schema: { $ref: '#/components/schemas/Assignment' } } } } }
+  /admin/dashboard/summary:
+    get:
+      tags: [Analytics]
+      operationId: dashboardSummary
+      responses: { '200': { description: Summary, content: { application/json: { schema: { $ref: '#/components/schemas/Summary' } } } } }
+  /admin/analytics/summary:
+    get:
+      tags: [Analytics]
+      operationId: analyticsSummary
+      responses: { '200': { description: Summary, content: { application/json: { schema: { $ref: '#/components/schemas/Summary' } } } } }
+  /admin/analytics:
+    get:
+      tags: [Analytics]
+      operationId: analytics
+      responses: { '200': { description: Summary and activity, content: { application/json: { schema: { $ref: '#/components/schemas/Analytics' } } } } }
+  /admin/analytics/results:
+    get:
+      tags: [Analytics]
+      operationId: listExamResults
+      parameters:
+        - { $ref: '#/components/parameters/ReportLimit' }
+        - { $ref: '#/components/parameters/Offset' }
+        - { $ref: '#/components/parameters/ReportUserID' }
+        - { $ref: '#/components/parameters/ReportSubdivisionID' }
+        - { $ref: '#/components/parameters/ReportCourseID' }
+        - { $ref: '#/components/parameters/ReportFrom' }
+        - { $ref: '#/components/parameters/ReportTo' }
+      responses: { '200': { description: Exam attempts, content: { application/json: { schema: { $ref: '#/components/schemas/ExamResults' } } } } }
+  /admin/reports:
+    get:
+      tags: [Analytics]
+      operationId: listReportRows
+      parameters:
+        - { $ref: '#/components/parameters/ReportLimit' }
+        - { $ref: '#/components/parameters/Offset' }
+        - { $ref: '#/components/parameters/ReportUserID' }
+        - { $ref: '#/components/parameters/ReportSubdivisionID' }
+        - { $ref: '#/components/parameters/ReportCourseID' }
+        - { $ref: '#/components/parameters/ReportFrom' }
+        - { $ref: '#/components/parameters/ReportTo' }
+      responses: { '200': { description: Report, content: { application/json: { schema: { $ref: '#/components/schemas/Report' } } } } }
+  /admin/reports/export.csv:
+    get:
+      tags: [Analytics]
+      operationId: exportReportCSV
+      parameters:
+        - { $ref: '#/components/parameters/ReportUserID' }
+        - { $ref: '#/components/parameters/ReportSubdivisionID' }
+        - { $ref: '#/components/parameters/ReportCourseID' }
+        - { $ref: '#/components/parameters/ReportFrom' }
+        - { $ref: '#/components/parameters/ReportTo' }
+      responses:
+        '200': { description: CSV report, content: { text/csv: { schema: { type: string, format: binary } } } }
+        '422': { description: More than 10000 rows }
+  /admin/settings:
+    get:
+      tags: [Settings]
+      operationId: getSettings
+      responses: { '200': { description: Organization settings, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } } }
+    patch:
+      tags: [Settings]
+      operationId: updateSettings
+      description: admin or super_admin
+      requestBody: { $ref: '#/components/requestBodies/Settings' }
+      responses: { '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } } }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  parameters:
+    ID: { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ID' } }
+    ItemID: { name: item_id, in: path, required: true, schema: { $ref: '#/components/schemas/ID' } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+    ReportLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+    Offset: { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+    ReportUserID: { name: user_id, in: query, schema: { $ref: '#/components/schemas/ID' } }
+    ReportSubdivisionID: { name: subdivision_id, in: query, schema: { $ref: '#/components/schemas/ID' } }
+    ReportCourseID: { name: course_id, in: query, schema: { $ref: '#/components/schemas/ID' } }
+    ReportFrom: { name: from, in: query, description: Inclusive UTC date; must be paired with to, schema: { type: string, format: date } }
+    ReportTo: { name: to, in: query, description: Inclusive UTC date; must be paired with from; maximum span 366 days, schema: { type: string, format: date } }
+  responses:
+    Unauthorized: { description: Authentication required or expired }
+    Forbidden: { description: Insufficient role or forbidden origin }
+    NotFound: { description: Resource does not exist in this organization }
+    Conflict: { description: Resource state conflict }
+    RateLimited: { description: Too many login attempts }
+  requestBodies:
+    Organization:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationInput' } } }
+    OrganizationPatch:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationPatch' } } }
+    InitialAdmin:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/InitialAdminInput' } } }
+    Subdivision:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/SubdivisionInput' } } }
+    SubdivisionPatch:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/SubdivisionPatch' } } }
+    UserCreate:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/UserInput' } } }
+    UserPatch:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/UserPatch' } } }
+    Credentials:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/Credentials' } } }
+    Media:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/MediaInput' } } }
+    Collection:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/CollectionInput' } } }
+    KnowledgeItem:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeItemInput' } } }
+    Course:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/CourseInput' } } }
+    Exam:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/ExamInput' } } }
+    Assignment:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/AssignmentInput' } } }
+    Settings:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/SettingsPatch' } } }
+  schemas:
+    ID: { type: string, format: uuid }
+    DateTime: { type: string, format: date-time }
+    CurrentAdmin:
+      type: object
+      required: [id, organization_id, subdivision_id, first_name, last_name, role, status, email]
+      properties:
+        id: { $ref: '#/components/schemas/ID' }
+        organization_id: { $ref: '#/components/schemas/ID' }
+        subdivision_id: { $ref: '#/components/schemas/ID' }
+        first_name: { type: string }
+        last_name: { type: string }
+        role: { type: string, enum: [manager, admin, super_admin] }
+        status: { type: string }
+        email: { type: string, format: email }
+    OrganizationInput:
+      type: object
+      additionalProperties: false
+      required: [name, email, city, street, house_number, venue_type]
+      properties:
+        name: { type: string, minLength: 3, maxLength: 100 }
+        email: { type: string, format: email, maxLength: 100 }
+        city: { type: string, minLength: 2, maxLength: 100 }
+        street: { type: string, minLength: 2, maxLength: 100 }
+        house_number: { type: string, minLength: 1, maxLength: 20 }
+        venue_type: { type: string, minLength: 1, maxLength: 50 }
+        logo_url: { type: [string, 'null'], format: uri }
+        phone_number: { type: [string, 'null'] }
+    OrganizationPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 3, maxLength: 100 }
+        email: { type: string, format: email, maxLength: 100 }
+        city: { type: string, minLength: 2, maxLength: 100 }
+        street: { type: string, minLength: 2, maxLength: 100 }
+        house_number: { type: string, minLength: 1, maxLength: 20 }
+        venue_type: { type: string, minLength: 1, maxLength: 50 }
+        logo_url: { type: [string, 'null'], format: uri }
+        phone_number: { type: [string, 'null'] }
+    Organization:
+      allOf:
+        - { $ref: '#/components/schemas/OrganizationInput' }
+        - type: object
+          required: [id, is_active, created_at, updated_at]
+          properties:
+            id: { $ref: '#/components/schemas/ID' }
+            is_active: { type: boolean }
+            archived_at: { type: [string, 'null'], format: date-time }
+            created_at: { $ref: '#/components/schemas/DateTime' }
+            updated_at: { $ref: '#/components/schemas/DateTime' }
+    InitialAdminInput:
+      type: object
+      additionalProperties: false
+      required: [first_name, last_name, email, login, password]
+      properties:
+        first_name: { type: string, minLength: 1, maxLength: 50 }
+        last_name: { type: string, minLength: 1, maxLength: 50 }
+        email: { type: string, format: email, maxLength: 100 }
+        login: { type: string, minLength: 3, maxLength: 100 }
+        password: { type: string, minLength: 12, maxLength: 72 }
+        subdivision_name: { type: string, minLength: 1, maxLength: 50, default: Main }
+    InitialAdminResult:
+      type: object
+      required: [id, organization_id, subdivision_id, email, role]
+      properties:
+        id: { $ref: '#/components/schemas/ID' }
+        organization_id: { $ref: '#/components/schemas/ID' }
+        subdivision_id: { $ref: '#/components/schemas/ID' }
+        email: { type: string, format: email }
+        role: { type: string, const: admin }
+    SubdivisionInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 50 }
+        description: { type: [string, 'null'], maxLength: 150 }
+    SubdivisionPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 50 }
+        description: { type: [string, 'null'], maxLength: 150 }
+    Subdivision:
+      allOf:
+        - { $ref: '#/components/schemas/SubdivisionInput' }
+        - type: object
+          required: [id, organization_id, is_active]
+          properties:
+            id: { $ref: '#/components/schemas/ID' }
+            organization_id: { $ref: '#/components/schemas/ID' }
+            is_active: { type: boolean }
+            archived_at: { type: [string, 'null'], format: date-time }
+    UserInput:
+      type: object
+      additionalProperties: false
+      required: [subdivision_id, last_name, first_name, role, status, position, email, login, password]
+      properties:
+        subdivision_id: { $ref: '#/components/schemas/ID' }
+        last_name: { type: string, maxLength: 50 }
+        first_name: { type: string, maxLength: 50 }
+        middle_name: { type: [string, 'null'], maxLength: 50 }
+        role: { type: string, enum: [employee, manager, admin] }
+        status: { type: string, enum: [active, training, vacation, blocked] }
+        position: { type: string, maxLength: 50 }
+        email: { type: string, format: email, maxLength: 100 }
+        login: { type: string, minLength: 3, maxLength: 100 }
+        password: { type: string, minLength: 12, maxLength: 72 }
+        phone_number: { type: [string, 'null'] }
+        hired_at: { type: [string, 'null'], format: date }
+        avatar_url: { type: [string, 'null'], format: uri, description: HTTPS only }
+    UserPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        subdivision_id: { $ref: '#/components/schemas/ID' }
+        last_name: { type: string }
+        first_name: { type: string }
+        role: { type: string, enum: [employee, manager, admin] }
+        status: { type: string, enum: [active, training, vacation, blocked] }
+        position: { type: string }
+        email: { type: string, format: email }
+        phone_number: { type: string }
+        hired_at: { type: [string, 'null'], format: date }
+        avatar_url: { type: [string, 'null'], format: uri, description: HTTPS only }
+    Credentials:
+      type: object
+      additionalProperties: false
+      properties:
+        login: { type: string, minLength: 3, maxLength: 100 }
+        password: { type: string, minLength: 12, maxLength: 72 }
+    User:
+      type: object
+      required: [id, organization_id, subdivision_id, last_name, first_name, role, status, position, email]
+      properties:
+        id: { $ref: '#/components/schemas/ID' }
+        organization_id: { $ref: '#/components/schemas/ID' }
+        subdivision_id: { $ref: '#/components/schemas/ID' }
+        last_name: { type: string }
+        first_name: { type: string }
+        middle_name: { type: [string, 'null'] }
+        role: { type: string, enum: [employee, manager, admin, super_admin] }
+        status: { type: string, enum: [active, training, vacation, blocked, archived] }
+        position: { type: string }
+        email: { type: string, format: email }
+        hired_at: { type: [string, 'null'], format: date }
+        avatar_url: { type: [string, 'null'], format: uri }
+        last_login: { type: [string, 'null'], format: date-time }
+        archived_at: { type: [string, 'null'], format: date-time }
+        created_at: { $ref: '#/components/schemas/DateTime' }
+        updated_at: { $ref: '#/components/schemas/DateTime' }
+        phone_number: { type: [string, 'null'] }
+    UserProgress:
+      type: object
+      required: [user_id, organization_id, courses, recent_exam_results, limit, offset]
+      properties:
+        user_id: { $ref: '#/components/schemas/ID' }
+        organization_id: { $ref: '#/components/schemas/ID' }
+        courses: { type: array, items: { $ref: '#/components/schemas/CourseProgress' } }
+        recent_exam_results: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/UserExamResult' } }
+        limit: { type: integer }
+        offset: { type: integer }
+    CourseProgress:
+      type: object
+      properties:
+        course_id: { $ref: '#/components/schemas/ID' }
+        title: { type: string }
+        course_status: { type: string }
+        progress_percent: { type: integer }
+        progress_status: { type: string }
+        latest_exam_result: { oneOf: [{ $ref: '#/components/schemas/UserExamResult' }, { type: 'null' }] }
+    UserExamResult:
+      type: object
+      properties:
+        attempt_id: { $ref: '#/components/schemas/ID' }
+        exam_id: { $ref: '#/components/schemas/ID' }
+        exam_title: { type: string }
+        course_id: { $ref: '#/components/schemas/ID' }
+        course_title: { type: string }
+        status: { type: string }
+        score_percent: { type: [integer, 'null'] }
+        finished_at: { $ref: '#/components/schemas/DateTime' }
+    MediaInput:
+      type: object
+      additionalProperties: false
+      required: [kind, url]
+      properties:
+        kind: { type: string, enum: [video, image, file, audio] }
+        url: { type: string, format: uri, description: HTTPS only }
+        title: { type: [string, 'null'], maxLength: 50 }
+        mime_type: { type: [string, 'null'], maxLength: 50 }
+        size_bytes: { type: [integer, 'null'], minimum: 0 }
+        poster_url: { type: [string, 'null'], format: uri }
+    Media:
+      allOf:
+        - { $ref: '#/components/schemas/MediaInput' }
+        - type: object
+          required: [id]
+          properties: { id: { $ref: '#/components/schemas/ID' } }
+    MediaList:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Media' } }
+        total: { type: integer }
+        limit: { type: integer }
+        offset: { type: integer }
+    CollectionInput:
+      type: object
+      additionalProperties: false
+      required: [title, subdivision_ids]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 50 }
+        subtitle: { type: [string, 'null'], maxLength: 50 }
+        subdivision_ids: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/ID' } }
+    Collection:
+      type: object
+      required: [id, title, is_active, subdivision_ids]
+      properties:
+        id: { $ref: '#/components/schemas/ID' }
+        title: { type: string }
+        subtitle: { type: [string, 'null'] }
+        is_active: { type: boolean }
+        subdivision_ids: { type: array, items: { $ref: '#/components/schemas/ID' } }
+    CollectionList:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Collection' } }
+        limit: { type: integer }
+        offset: { type: integer }
+    KnowledgeItemInput:
+      type: object
+      additionalProperties: false
+      required: [type, name, content, position]
+      properties:
+        type: { type: string, enum: [recipe, service, information] }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: [string, 'null'] }
+        instructions: { type: [string, 'null'] }
+        content: { oneOf: [{ type: object, minProperties: 1 }, { type: array, minItems: 1 }] }
+        position: { type: integer, minimum: 1 }
+    KnowledgeItem:
+      type: object
+      required: [id, collection_id, type, name, content, position]
+      properties:
+        id: { $ref: '#/components/schemas/ID' }
+        collection_id: { $ref: '#/components/schemas/ID' }
+        type: { type: string, enum: [recipe, service, information] }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        instructions: { type: [string, 'null'] }
+        content: { oneOf: [{ type: object }, { type: array }] }
+        position: { type: integer }
+    KnowledgeItemList:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/KnowledgeItem' } }
+        limit: { type: integer }
+        offset: { type: integer }
+    BlockInput:
+      type: object
+      additionalProperties: false
+      required: [type, position, content]
+      properties:
+        media_asset_id: { $ref: '#/components/schemas/ID' }
+        type: { type: string, enum: [text, video, image, file, list, checklist, quote, warning, recipe] }
+        position: { type: integer, minimum: 1 }
+        content: { type: object, minProperties: 1 }
+    Block:
+      allOf:
+        - { $ref: '#/components/schemas/BlockInput' }
+        - type: object
+          properties: { id: { $ref: '#/components/schemas/ID' } }
+    ModuleInput:
+      type: object
+      additionalProperties: false
+      required: [title, position, blocks]
+      properties:
+        title: { type: string, maxLength: 50 }
+        description: { type: [string, 'null'] }
+        position: { type: integer, minimum: 1 }
+        blocks: { type: array, items: { $ref: '#/components/schemas/BlockInput' } }
+    Module:
+      allOf:
+        - { $ref: '#/components/schemas/ModuleInput' }
+        - type: object
+          properties:
+            id: { $ref: '#/components/schemas/ID' }
+            blocks: { type: array, items: { $ref: '#/components/schemas/Block' } }
+    CourseInput:
+      type: object
+      additionalProperties: false
+      required: [title, category, modules]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: [string, 'null'] }
+        category: { type: string, enum: [mandatory, urgent, additional] }
+        duration: { type: [integer, 'null'], minimum: 1 }
+        modules: { type: array, items: { $ref: '#/components/schemas/ModuleInput' } }
+    Course:
+      allOf:
+        - { $ref: '#/components/schemas/CourseInput' }
+        - type: object
+          required: [id, status, created_at, updated_at]
+          properties:
+            id: { $ref: '#/components/schemas/ID' }
+            status: { type: string, enum: [draft, published, archived] }
+            modules: { type: array, items: { $ref: '#/components/schemas/Module' } }
+            created_at: { $ref: '#/components/schemas/DateTime' }
+            updated_at: { $ref: '#/components/schemas/DateTime' }
+    CourseList:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Course' } }
+        limit: { type: integer }
+        offset: { type: integer }
+    OptionInput:
+      type: object
+      additionalProperties: false
+      required: [option_text, position, is_correct]
+      properties:
+        option_text: { type: string }
+        position: { type: integer, minimum: 1 }
+        is_correct: { type: boolean }
+    Option:
+      allOf:
+        - { $ref: '#/components/schemas/OptionInput' }
+        - type: object
+          properties: { id: { $ref: '#/components/schemas/ID' } }
+    QuestionInput:
+      type: object
+      additionalProperties: false
+      required: [type, question_text, position, points, options]
+      properties:
+        type: { type: string, enum: [single_choice, multiple_choice, free_text] }
+        question_text: { type: string }
+        explanation: { type: [string, 'null'] }
+        position: { type: integer, minimum: 1 }
+        points: { type: integer, minimum: 1 }
+        options: { type: array, items: { $ref: '#/components/schemas/OptionInput' } }
+    Question:
+      allOf:
+        - { $ref: '#/components/schemas/QuestionInput' }
+        - type: object
+          properties:
+            id: { $ref: '#/components/schemas/ID' }
+            options: { type: array, items: { $ref: '#/components/schemas/Option' } }
+    ExamInput:
+      type: object
+      additionalProperties: false
+      required: [course_id, title, passing_score_percent, questions]
+      properties:
+        course_id: { $ref: '#/components/schemas/ID' }
+        title: { type: string, minLength: 1, maxLength: 50 }
+        description: { type: [string, 'null'] }
+        passing_score_percent: { type: integer, minimum: 1, maximum: 100 }
+        max_attempts: { type: [integer, 'null'], minimum: 1 }
+        time_limit_minutes: { type: [integer, 'null'], minimum: 1 }
+        shuffle_questions: { type: boolean, default: false }
+        shuffle_options: { type: boolean, default: false }
+        questions: { type: array, minItems: 1, items: { $ref: '#/components/schemas/QuestionInput' } }
+    Exam:
+      allOf:
+        - { $ref: '#/components/schemas/ExamInput' }
+        - type: object
+          required: [id, is_active, created_at, updated_at]
+          properties:
+            id: { $ref: '#/components/schemas/ID' }
+            is_active: { type: boolean }
+            questions: { type: array, items: { $ref: '#/components/schemas/Question' } }
+            created_at: { $ref: '#/components/schemas/DateTime' }
+            updated_at: { $ref: '#/components/schemas/DateTime' }
+    ExamList:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Exam' } }
+        limit: { type: integer }
+        offset: { type: integer }
+    AssignmentInput:
+      type: object
+      additionalProperties: false
+      required: [course_id, target_type]
+      properties:
+        course_id: { $ref: '#/components/schemas/ID' }
+        target_type: { type: string, enum: [organization, subdivision, user] }
+        subdivision_id: { $ref: '#/components/schemas/ID' }
+        user_id: { $ref: '#/components/schemas/ID' }
+        due_at: { type: [string, 'null'], format: date-time }
+    Assignment:
+      type: object
+      properties:
+        id: { $ref: '#/components/schemas/ID' }
+        course_id: { $ref: '#/components/schemas/ID' }
+        course_title: { type: string }
+        target_type: { type: string }
+        subdivision_id: { type: [string, 'null'], format: uuid }
+        user_id: { type: [string, 'null'], format: uuid }
+        status: { type: string }
+        assigned_at: { $ref: '#/components/schemas/DateTime' }
+        due_at: { type: [string, 'null'], format: date-time }
+        started_at: { type: [string, 'null'], format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+    AssignmentList:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Assignment' } }
+        limit: { type: integer }
+        offset: { type: integer }
+    Summary:
+      type: object
+      required: [employees, published_courses, active_exams, active_assignments, assigned_employees, assigned_trainings, completed_trainings, overdue_trainings, average_progress_percent, exam_pass_rate_percent]
+      properties:
+        employees: { type: integer }
+        published_courses: { type: integer }
+        active_exams: { type: integer }
+        active_assignments: { type: integer }
+        assigned_employees: { type: integer }
+        assigned_trainings: { type: integer }
+        completed_trainings: { type: integer }
+        overdue_trainings: { type: integer }
+        average_progress_percent: { type: integer }
+        exam_pass_rate_percent: { type: integer }
+    Analytics:
+      type: object
+      properties:
+        summary: { $ref: '#/components/schemas/Summary' }
+        daily_activity:
+          type: array
+          items:
+            type: object
+            properties:
+              date: { type: string, format: date }
+              courses_completed: { type: integer }
+              exams_passed: { type: integer }
+              exams_failed: { type: integer }
+    ReportRow:
+      type: object
+      properties:
+        user_id: { $ref: '#/components/schemas/ID' }
+        employee_name: { type: string }
+        subdivision_id: { $ref: '#/components/schemas/ID' }
+        course_id: { $ref: '#/components/schemas/ID' }
+        course_title: { type: string }
+        assigned_at: { $ref: '#/components/schemas/DateTime' }
+        due_at: { type: [string, 'null'], format: date-time }
+        progress_status: { type: string }
+        progress_percent: { type: integer }
+        completed_at: { type: [string, 'null'], format: date-time }
+        exam_status: { type: [string, 'null'] }
+        exam_score_percent: { type: [integer, 'null'] }
+        exam_finished_at: { type: [string, 'null'], format: date-time }
+    Report:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ReportRow' } }
+        total: { type: integer }
+        limit: { type: integer }
+        offset: { type: integer }
+    ExamResultRow:
+      type: object
+      properties:
+        attempt_id: { $ref: '#/components/schemas/ID' }
+        user_id: { $ref: '#/components/schemas/ID' }
+        employee_name: { type: string }
+        subdivision_id: { $ref: '#/components/schemas/ID' }
+        course_id: { $ref: '#/components/schemas/ID' }
+        course_title: { type: string }
+        exam_id: { $ref: '#/components/schemas/ID' }
+        exam_title: { type: string }
+        status: { type: string }
+        attempt_number: { type: integer }
+        score_points: { type: [integer, 'null'] }
+        score_percent: { type: [integer, 'null'] }
+        is_final: { type: boolean }
+        started_at: { $ref: '#/components/schemas/DateTime' }
+        finished_at: { type: [string, 'null'], format: date-time }
+    ExamResults:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ExamResultRow' } }
+        total: { type: integer }
+        limit: { type: integer }
+        offset: { type: integer }
+    Settings:
+      type: object
+      required: [organization_id, locale, timezone, email_notifications, in_app_notifications]
+      properties:
+        organization_id: { $ref: '#/components/schemas/ID' }
+        locale: { type: string }
+        timezone: { type: string }
+        email_notifications: { type: boolean }
+        in_app_notifications: { type: boolean }
+    SettingsPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        locale: { type: string }
+        timezone: { type: string }
+        email_notifications: { type: boolean }
+        in_app_notifications: { type: boolean }

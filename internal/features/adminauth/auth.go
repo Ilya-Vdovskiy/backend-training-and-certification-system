@@ -1,0 +1,339 @@
+package adminauth
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"time"
+
+	core_auth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
+	core_http_server "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/transport/http/server"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/adminapi"
+	core_postgres_pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool"
+	"github.com/google/uuid"
+	"golang.org/x/crypto/bcrypt"
+)
+
+var ErrUnauthorized = errors.New("unauthorized")
+
+type Handler struct {
+	pool           core_postgres_pool.Pool
+	key            []byte
+	ttl            time.Duration
+	dummyHash      []byte
+	mu             sync.Mutex
+	attempts       map[string]attempt
+	verifySlots    chan struct{}
+	trustedProxies []netip.Prefix
+}
+
+type attempt struct {
+	count int
+	until time.Time
+}
+
+type claims struct {
+	Subject        uuid.UUID `json:"sub"`
+	Expires        int64     `json:"exp"`
+	PasswordDigest string    `json:"pwd"`
+	Role           string    `json:"role"`
+	Revision       int64     `json:"rev"`
+}
+
+func NewHandler(pool core_postgres_pool.Pool, key []byte, ttl time.Duration, trustedProxyCIDRs ...string) (*Handler, error) {
+	if pool == nil || len(key) < 32 || ttl <= 0 || ttl > 24*time.Hour {
+		return nil, fmt.Errorf("invalid admin auth configuration")
+	}
+	dummy, err := bcrypt.GenerateFromPassword([]byte("not-a-real-admin-password"), 12)
+	if err != nil {
+		return nil, fmt.Errorf("prepare auth verifier: %w", err)
+	}
+	h := &Handler{pool: pool, key: append([]byte(nil), key...), ttl: ttl, dummyHash: dummy, attempts: make(map[string]attempt), verifySlots: make(chan struct{}, 4)}
+	for _, raw := range trustedProxyCIDRs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid trusted proxy CIDR: %w", err)
+		}
+		h.trustedProxies = append(h.trustedProxies, prefix)
+	}
+	return h, nil
+}
+
+func (h *Handler) Routes() []core_http_server.Route {
+	return []core_http_server.Route{
+		{Method: http.MethodPost, Path: "/auth/login", Handler: h.Login},
+		{Method: http.MethodGet, Path: "/auth/me", Handler: h.Me},
+		{Method: http.MethodPost, Path: "/auth/change-password", Handler: h.ChangePassword},
+	}
+}
+
+func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Login    string `json:"login"`
+		Password string `json:"password"`
+	}
+	if err := adminapi.Decode(r, &body); err != nil {
+		adminapi.Error(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	body.Login = strings.ToLower(strings.TrimSpace(body.Login))
+	if len(body.Login) < 3 || len(body.Login) > 100 || len(body.Password) == 0 || len(body.Password) > 1024 {
+		adminapi.Error(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+	addr := h.clientIP(r)
+	if !h.admitLogin(addr, body.Login) {
+		adminapi.Error(w, http.StatusTooManyRequests, "too many login attempts")
+		return
+	}
+	succeeded := false
+	defer func() { h.finishLogin(addr, body.Login, succeeded) }()
+
+	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
+	defer cancel()
+	var id uuid.UUID
+	var role, hash string
+	var updatedAt time.Time
+	err := h.pool.QueryRow(ctx, `SELECT u.id, u.role::text, a.password_hash, u.updated_at
+		FROM lmsapp.auth_details a JOIN lmsapp.users u ON u.id=a.user_id
+		JOIN lmsapp.organizations v ON v.id=u.organization_id
+		WHERE lower(a.login)=lower($1) AND u.status='active' AND v.is_active=true AND v.archived_at IS NULL`, body.Login).
+		Scan(&id, &role, &hash, &updatedAt)
+	if err != nil && !errors.Is(err, core_postgres_pool.ErrNoRows) {
+		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
+		return
+	}
+	checkHash := []byte(hash)
+	if err != nil {
+		checkHash = h.dummyHash
+	}
+	valid := bcrypt.CompareHashAndPassword(checkHash, []byte(body.Password)) == nil
+	if !valid || err != nil || !core_auth.CanManage(role) {
+		adminapi.Error(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+	expires := time.Now().Add(h.ttl)
+	token, err := h.sign(claims{Subject: id, Expires: expires.Unix(), PasswordDigest: passwordDigest(hash), Role: role, Revision: updatedAt.UnixNano()})
+	if err != nil {
+		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
+		return
+	}
+	succeeded = true
+	adminapi.JSON(w, http.StatusOK, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": int64(h.ttl.Seconds())})
+}
+
+func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
+	p, ok := adminapi.Principal(r)
+	if !ok {
+		adminapi.Error(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
+	defer cancel()
+	var id, orgID, subdivisionID uuid.UUID
+	var first, last, role, status, email string
+	err := h.pool.QueryRow(ctx, `SELECT id, organization_id, subdivision_id, first_name, last_name, role::text, status::text, email
+		FROM lmsapp.users WHERE id=$1 AND organization_id=$2 AND status='active'`, p.UserID, p.OrganizationID).
+		Scan(&id, &orgID, &subdivisionID, &first, &last, &role, &status, &email)
+	if errors.Is(err, core_postgres_pool.ErrNoRows) {
+		adminapi.Error(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if err != nil {
+		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
+		return
+	}
+	adminapi.JSON(w, http.StatusOK, map[string]any{"id": id, "organization_id": orgID, "subdivision_id": subdivisionID, "first_name": first, "last_name": last, "role": role, "status": status, "email": email})
+}
+
+func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
+	p, ok := adminapi.Principal(r)
+	if !ok {
+		adminapi.Error(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	var body struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if adminapi.Decode(r, &body) != nil || len(body.NewPassword) < 12 || len(body.NewPassword) > 72 || len(body.CurrentPassword) == 0 || len(body.CurrentPassword) > 1024 || body.CurrentPassword == body.NewPassword {
+		adminapi.Error(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
+	defer cancel()
+	var oldHash string
+	err := h.pool.QueryRow(ctx, `SELECT a.password_hash FROM lmsapp.auth_details a JOIN lmsapp.users u ON u.id=a.user_id
+		WHERE u.id=$1 AND u.organization_id=$2 AND u.status='active'`, p.UserID, p.OrganizationID).Scan(&oldHash)
+	if errors.Is(err, core_postgres_pool.ErrNoRows) {
+		adminapi.Error(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if err != nil {
+		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
+		return
+	}
+	if bcrypt.CompareHashAndPassword([]byte(oldHash), []byte(body.CurrentPassword)) != nil {
+		adminapi.Error(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+	newHash, err := bcrypt.GenerateFromPassword([]byte(body.NewPassword), 12)
+	if err != nil {
+		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
+		return
+	}
+	tag, err := h.pool.Exec(ctx, `UPDATE lmsapp.auth_details SET password_hash=$3 WHERE user_id=$1 AND password_hash=$2`, p.UserID, oldHash, string(newHash))
+	if err != nil {
+		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
+		return
+	}
+	if tag.RowsAffected() != 1 {
+		adminapi.Error(w, http.StatusConflict, "password changed concurrently")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func passwordDigest(hash string) string {
+	sum := sha256.Sum256([]byte(hash))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func (h *Handler) sign(c claims) (string, error) {
+	b, err := json.Marshal(c)
+	if err != nil {
+		return "", err
+	}
+	payload := base64.RawURLEncoding.EncodeToString(b)
+	message := "v1." + payload
+	mac := hmac.New(sha256.New, h.key)
+	_, _ = mac.Write([]byte(message))
+	return message + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+}
+
+// VerifyToken validates the signature, expiry, and current account state on every request.
+func (h *Handler) VerifyToken(ctx context.Context, token string) (core_auth.Principal, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 || parts[0] != "v1" || len(token) > 4096 {
+		return core_auth.Principal{}, ErrUnauthorized
+	}
+	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return core_auth.Principal{}, ErrUnauthorized
+	}
+	mac := hmac.New(sha256.New, h.key)
+	_, _ = mac.Write([]byte(parts[0] + "." + parts[1]))
+	if !hmac.Equal(signature, mac.Sum(nil)) {
+		return core_auth.Principal{}, ErrUnauthorized
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return core_auth.Principal{}, ErrUnauthorized
+	}
+	var c claims
+	if json.Unmarshal(b, &c) != nil || c.Subject == uuid.Nil || c.Expires <= time.Now().Unix() || c.Expires > time.Now().Add(24*time.Hour).Unix() {
+		return core_auth.Principal{}, ErrUnauthorized
+	}
+	ctx, cancel := context.WithTimeout(ctx, h.pool.OpTimeout())
+	defer cancel()
+	var orgID uuid.UUID
+	var role, hash string
+	var updatedAt time.Time
+	err = h.pool.QueryRow(ctx, `SELECT u.organization_id, u.role::text, a.password_hash, u.updated_at
+		FROM lmsapp.users u JOIN lmsapp.auth_details a ON a.user_id=u.id
+		JOIN lmsapp.organizations v ON v.id=u.organization_id
+		WHERE u.id=$1 AND u.status='active' AND v.is_active=true AND v.archived_at IS NULL`, c.Subject).
+		Scan(&orgID, &role, &hash, &updatedAt)
+	if err != nil || !core_auth.CanManage(role) || role != c.Role || updatedAt.UnixNano() != c.Revision || !hmac.Equal([]byte(c.PasswordDigest), []byte(passwordDigest(hash))) {
+		return core_auth.Principal{}, ErrUnauthorized
+	}
+	return core_auth.Principal{UserID: c.Subject, OrganizationID: orgID, Role: role}, nil
+}
+
+func (h *Handler) clientIP(r *http.Request) string {
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		peer = r.RemoteAddr
+	}
+	peerAddr, err := netip.ParseAddr(peer)
+	if err != nil {
+		return peer
+	}
+	for _, trusted := range h.trustedProxies {
+		if trusted.Contains(peerAddr) {
+			// The trusted proxy must overwrite X-Real-IP; arbitrary forwarded headers are ignored.
+			if client, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("X-Real-IP"))); err == nil {
+				return client.String()
+			}
+			break
+		}
+	}
+	return peerAddr.String()
+}
+
+// Reserve both buckets and a verification slot before database or bcrypt work.
+// This also bounds concurrent attempts that arrive before any failure is recorded.
+func (h *Handler) admitLogin(addr, login string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := time.Now()
+	if len(h.attempts) >= 10000 {
+		for k, a := range h.attempts {
+			if !now.Before(a.until) {
+				delete(h.attempts, k)
+			}
+		}
+		if len(h.attempts) >= 10000 {
+			return false
+		}
+	}
+	ipKey, accountKey := "ip\x00"+addr, "account\x00"+addr+"\x00"+login
+	ip, account := h.attempts[ipKey], h.attempts[accountKey]
+	if !now.Before(ip.until) {
+		ip = attempt{until: now.Add(15 * time.Minute)}
+	}
+	if !now.Before(account.until) {
+		account = attempt{until: now.Add(15 * time.Minute)}
+	}
+	if ip.count >= 30 || account.count >= 5 {
+		return false
+	}
+	select {
+	case h.verifySlots <- struct{}{}:
+	default:
+		return false
+	}
+	ip.count++
+	account.count++
+	h.attempts[ipKey] = ip
+	h.attempts[accountKey] = account
+	return true
+}
+
+func (h *Handler) finishLogin(addr, login string, succeeded bool) {
+	<-h.verifySlots
+	if !succeeded {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ipKey, accountKey := "ip\x00"+addr, "account\x00"+addr+"\x00"+login
+	delete(h.attempts, accountKey)
+	if ip := h.attempts[ipKey]; ip.count > 0 {
+		ip.count--
+		h.attempts[ipKey] = ip
+	}
+}

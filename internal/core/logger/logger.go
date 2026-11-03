@@ -11,6 +11,10 @@ import (
 	"go.uber.org/zap/zapcore"
 )
 
+type loggerContextKey struct{}
+
+var key = loggerContextKey{}
+
 type Logger struct {
 	*zap.Logger
 
@@ -35,7 +39,7 @@ func NewLogger(config Config) (*Logger, error) {
 		fmt.Sprintf("%s.log", timestamp),
 	)
 
-	logFile, err := os.OpenFile(logFilePath, os.O_CREATE|os.O_WRONLY, 0644)
+	logFile, err := os.OpenFile(logFilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 
 	if err != nil {
 		return nil, fmt.Errorf("open log file: %w", err)
@@ -67,13 +71,18 @@ func (l *Logger) With(filed ...zap.Field) *Logger {
 }
 
 func (l *Logger) Close() {
+	_ = l.Logger.Sync()
 	if err := l.file.Close(); err != nil {
-		fmt.Println("failed to close application logger: %w", err)
+		fmt.Fprintf(os.Stderr, "failed to close application logger: %v\n", err)
 	}
 }
 
+func ToContext(ctx context.Context, log *Logger) context.Context {
+	return context.WithValue(ctx, key, log)
+}
+
 func FromContext(ctx context.Context) *Logger {
-	log, ok := ctx.Value("log").(*Logger)
+	log, ok := ctx.Value(key).(*Logger)
 
 	if !ok {
 		panic("no logger in context")
