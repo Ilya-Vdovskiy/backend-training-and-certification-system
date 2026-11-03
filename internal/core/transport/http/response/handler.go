@@ -30,6 +30,7 @@ func (h *HTTPResponseHandler) JSONResponse(
 	responseBody any,
 	statusCode int,
 ) {
+	h.rw.Header().Set("Content-Type", "application/json; charset=utf-8")
 	h.rw.WriteHeader(statusCode)
 
 	if err := json.NewEncoder(h.rw).Encode(responseBody); err != nil {
@@ -44,10 +45,14 @@ func (h *HTTPResponseHandler) errorResponse(
 ) {
 	response := map[string]string{
 		"message": msq,
-		"error":   err.Error(),
+		"error":   http.StatusText(statusCode),
 	}
 
 	h.JSONResponse(response, statusCode)
+}
+
+func (h *HTTPResponseHandler) NoContentResponse() {
+	h.rw.WriteHeader(http.StatusNoContent)
 }
 
 func (h *HTTPResponseHandler) ErrorResponse(err error, msq string) {

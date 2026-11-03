@@ -9,7 +9,7 @@ import (
 
 type Config struct {
 	Addr     string        `envconfig:"ADDR" required:"true"`
-	Duration time.Duration `envconfig:"DURATION" required:"true"`
+	Duration time.Duration `envconfig:"DURATION" default:"30s"`
 }
 
 func NewConfig() (Config, error) {

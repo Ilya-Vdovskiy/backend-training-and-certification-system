@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	core_logger "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/logger"
 	core_http_middleware "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/transport/http/middleware"
@@ -36,8 +37,13 @@ func (h *HTTPServer) Run(ctx context.Context) error {
 	mux := core_http_middleware.ChainMiddleware(h.mux, h.middleware...)
 
 	server := &http.Server{
-		Addr:    h.config.Addr,
-		Handler: mux,
+		Addr:              h.config.Addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 
 	ch := make(chan error, 1)

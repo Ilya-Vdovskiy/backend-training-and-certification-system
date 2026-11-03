@@ -62,3 +62,9 @@ backend-system-run:
 	@export LOGGER_FOLDER=${PROJECT_ROOT}/out/logs && \
 	export POSTGRES_HOST=localhost && \
 	go run cmd/main.go
+
+bootstrap:
+	@go run ./cmd/bootstrap
+
+test:
+	@go test ./cmd/... ./internal/...
