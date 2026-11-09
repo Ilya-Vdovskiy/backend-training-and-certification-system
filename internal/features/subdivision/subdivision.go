@@ -45,7 +45,7 @@ func scan(s interface{ Scan(...any) error }) (Subdivision, error) {
 	err := s.Scan(&v.ID, &v.OrganizationID, &v.Name, &v.Description, &v.IsActive, &v.ArchivedAt)
 	return v, err
 }
-func canWrite(p core_auth.Principal) bool { return p.Role == "admin" || p.Role == "super_admin" }
+func canWrite(p core_auth.Principal) bool { return p.Role == "owner" }
 func nameOK(s string) bool                { n := len([]rune(strings.TrimSpace(s))); return n >= 1 && n <= 50 }
 func descriptionOK(s *string) bool        { return s == nil || len([]rune(*s)) <= 150 }
 func dbStatus(err error) int {
@@ -101,7 +101,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	rows, err := h.pool.Query(ctx, `SELECT `+columns+` FROM lmsapp.subdivisions WHERE organization_id=$1 AND archived_at IS NULL ORDER BY name,id LIMIT $2 OFFSET $3`, p.OrganizationID, limit, offset)
+	rows, err := h.pool.Query(ctx, `SELECT `+columns+` FROM lmsapp.subdivisions WHERE organization_id=$1 AND archived_at IS NULL AND ($4::uuid[] IS NULL OR id=ANY($4::uuid[])) ORDER BY name,id LIMIT $2 OFFSET $3`, p.OrganizationID, limit, offset, p.ScopeIDs())
 	if err != nil {
 		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
 		return
@@ -135,7 +135,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	s, err := scan(h.pool.QueryRow(ctx, `SELECT `+columns+` FROM lmsapp.subdivisions WHERE id=$1 AND organization_id=$2 AND archived_at IS NULL`, id, p.OrganizationID))
+	s, err := scan(h.pool.QueryRow(ctx, `SELECT `+columns+` FROM lmsapp.subdivisions WHERE id=$1 AND organization_id=$2 AND archived_at IS NULL AND ($3::uuid[] IS NULL OR id=ANY($3::uuid[]))`, id, p.OrganizationID, p.ScopeIDs()))
 	if errors.Is(err, core_postgres_pool.ErrNoRows) {
 		adminapi.Error(w, http.StatusNotFound, "subdivision not found")
 		return
@@ -200,7 +200,7 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
 	// Keep active users attached to an active subdivision.
-	tag, err := h.pool.Exec(ctx, `UPDATE lmsapp.subdivisions s SET is_active=false,archived_at=now() WHERE s.id=$1 AND s.organization_id=$2 AND s.archived_at IS NULL AND NOT EXISTS(SELECT 1 FROM lmsapp.users u WHERE u.subdivision_id=s.id AND u.organization_id=$2 AND u.archived_at IS NULL)`, id, p.OrganizationID)
+	tag, err := h.pool.Exec(ctx, `UPDATE lmsapp.subdivisions s SET is_active=false,archived_at=now() WHERE s.id=$1 AND s.organization_id=$2 AND s.archived_at IS NULL AND NOT EXISTS(SELECT 1 FROM lmsapp.users u WHERE u.subdivision_id=s.id AND u.organization_id=$2 AND u.archived_at IS NULL) AND NOT EXISTS(SELECT 1 FROM lmsapp.admin_subdivisions a WHERE a.organization_id=$2 AND a.subdivision_id=s.id)`, id, p.OrganizationID)
 	if err != nil {
 		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
 		return

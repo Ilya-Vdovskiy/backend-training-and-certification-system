@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
 	core_postgres_pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool"
 	"github.com/google/uuid"
 )
@@ -37,7 +38,8 @@ func TestRoutesRejectUnauthenticatedAndEmployee(t *testing.T) {
 
 func TestInputValidateAnswerRules(t *testing.T) {
 	maxAttempts := 2
-	valid := Input{CourseID: uuid.New(), Title: "Safety exam", PassingScorePercent: 80, MaxAttempts: &maxAttempts, Questions: []Question{{Type: "single_choice", Text: "Which?", Position: 1, Points: 1, Options: []Option{{Text: "A", Position: 1, IsCorrect: true}, {Text: "B", Position: 2}}}}}
+	courseID := uuid.New()
+	valid := Input{CourseID: &courseID, Title: "Safety exam", PassingScorePercent: 80, MaxAttempts: &maxAttempts, Questions: []Question{{Type: "single_choice", Text: "Which?", Position: 1, Points: 1, Options: []Option{{Text: "A", Position: 1, IsCorrect: true}, {Text: "B", Position: 2}}}}}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid exam: %v", err)
 	}
@@ -57,5 +59,13 @@ func TestInputValidateAnswerRules(t *testing.T) {
 				t.Fatal("expected validation error")
 			}
 		})
+	}
+}
+
+func TestForbiddenScopeMapsTo403(t *testing.T) {
+	w := httptest.NewRecorder()
+	respondDB(w, resourcescope.ErrForbidden)
+	if w.Code != 403 {
+		t.Fatalf("status=%d", w.Code)
 	}
 }

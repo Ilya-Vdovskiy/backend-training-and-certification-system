@@ -42,11 +42,14 @@ type attempt struct {
 }
 
 type claims struct {
-	Subject        uuid.UUID `json:"sub"`
-	Expires        int64     `json:"exp"`
-	PasswordDigest string    `json:"pwd"`
-	Role           string    `json:"role"`
-	Revision       int64     `json:"rev"`
+	Subject             uuid.UUID `json:"sub"`
+	Expires             int64     `json:"exp"`
+	PasswordDigest      string    `json:"pwd"`
+	Role                string    `json:"role"`
+	Revision            int64     `json:"rev"`
+	Actor               uuid.UUID `json:"actor,omitempty"`
+	ActorRevision       int64     `json:"actor_rev,omitempty"`
+	ActorPasswordDigest string    `json:"actor_pwd,omitempty"`
 }
 
 func NewHandler(pool core_postgres_pool.Pool, key []byte, ttl time.Duration, trustedProxyCIDRs ...string) (*Handler, error) {
@@ -77,6 +80,7 @@ func (h *Handler) Routes() []core_http_server.Route {
 		{Method: http.MethodPost, Path: "/auth/login", Handler: h.Login},
 		{Method: http.MethodGet, Path: "/auth/me", Handler: h.Me},
 		{Method: http.MethodPost, Path: "/auth/change-password", Handler: h.ChangePassword},
+		{Method: http.MethodPost, Path: "/platform/organizations/{id}/impersonate", Handler: h.Impersonate},
 	}
 }
 
@@ -110,7 +114,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	err := h.pool.QueryRow(ctx, `SELECT u.id, u.role::text, a.password_hash, u.updated_at
 		FROM lmsapp.auth_details a JOIN lmsapp.users u ON u.id=a.user_id
 		JOIN lmsapp.organizations v ON v.id=u.organization_id
-		WHERE lower(a.login)=lower($1) AND u.status='active' AND v.is_active=true AND v.archived_at IS NULL`, body.Login).
+		WHERE lower(a.login)=lower($1) AND u.status='active' AND (u.role='super_admin' OR (v.is_active=true AND v.archived_at IS NULL))`, body.Login).
 		Scan(&id, &role, &hash, &updatedAt)
 	if err != nil && !errors.Is(err, core_postgres_pool.ErrNoRows) {
 		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
@@ -136,18 +140,18 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
-	p, ok := adminapi.Principal(r)
-	if !ok {
+	p, ok := core_auth.FromContext(r.Context())
+	if !ok || !core_auth.CanManage(p.Role) {
 		adminapi.Error(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
 	var id, orgID, subdivisionID uuid.UUID
-	var first, last, role, status, email string
-	err := h.pool.QueryRow(ctx, `SELECT id, organization_id, subdivision_id, first_name, last_name, role::text, status::text, email
-		FROM lmsapp.users WHERE id=$1 AND organization_id=$2 AND status='active'`, p.UserID, p.OrganizationID).
-		Scan(&id, &orgID, &subdivisionID, &first, &last, &role, &status, &email)
+	var first, last, role, status, email, organizationName string
+	err := h.pool.QueryRow(ctx, `SELECT u.id, u.organization_id, u.subdivision_id, u.first_name, u.last_name, u.role::text, u.status::text, u.email, o.name
+		FROM lmsapp.users u JOIN lmsapp.organizations o ON o.id=u.organization_id WHERE u.id=$1 AND u.organization_id=$2 AND u.status='active'`, p.UserID, p.OrganizationID).
+		Scan(&id, &orgID, &subdivisionID, &first, &last, &role, &status, &email, &organizationName)
 	if errors.Is(err, core_postgres_pool.ErrNoRows) {
 		adminapi.Error(w, http.StatusUnauthorized, "unauthorized")
 		return
@@ -156,13 +160,30 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
 		return
 	}
-	adminapi.JSON(w, http.StatusOK, map[string]any{"id": id, "organization_id": orgID, "subdivision_id": subdivisionID, "first_name": first, "last_name": last, "role": role, "status": status, "email": email})
+	scope := p.SubdivisionIDs
+	if scope == nil {
+		scope = []uuid.UUID{}
+	}
+	body := map[string]any{"id": id, "organization_id": orgID, "organization_name": organizationName, "subdivision_id": subdivisionID, "subdivision_ids": scope, "first_name": first, "last_name": last, "role": role, "status": status, "email": email}
+	if p.ActorID != uuid.Nil {
+		var actorFirst, actorLast string
+		if err := h.pool.QueryRow(ctx, `SELECT first_name,last_name FROM lmsapp.users WHERE id=$1 AND role='super_admin' AND status='active'`, p.ActorID).Scan(&actorFirst, &actorLast); err != nil {
+			adminapi.Error(w, 503, "service unavailable")
+			return
+		}
+		body["impersonator"] = map[string]any{"id": p.ActorID, "first_name": actorFirst, "last_name": actorLast}
+	}
+	adminapi.JSON(w, http.StatusOK, body)
 }
 
 func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
-	p, ok := adminapi.Principal(r)
-	if !ok {
+	p, ok := core_auth.FromContext(r.Context())
+	if !ok || !core_auth.CanManage(p.Role) {
 		adminapi.Error(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if p.ActorID != uuid.Nil {
+		adminapi.Error(w, 403, "password changes require a direct session")
 		return
 	}
 	var body struct {
@@ -255,12 +276,27 @@ func (h *Handler) VerifyToken(ctx context.Context, token string) (core_auth.Prin
 	err = h.pool.QueryRow(ctx, `SELECT u.organization_id, u.role::text, a.password_hash, u.updated_at
 		FROM lmsapp.users u JOIN lmsapp.auth_details a ON a.user_id=u.id
 		JOIN lmsapp.organizations v ON v.id=u.organization_id
-		WHERE u.id=$1 AND u.status='active' AND v.is_active=true AND v.archived_at IS NULL`, c.Subject).
+		WHERE u.id=$1 AND u.status='active' AND (u.role='super_admin' OR (v.is_active=true AND v.archived_at IS NULL))`, c.Subject).
 		Scan(&orgID, &role, &hash, &updatedAt)
 	if err != nil || !core_auth.CanManage(role) || role != c.Role || updatedAt.UnixNano() != c.Revision || !hmac.Equal([]byte(c.PasswordDigest), []byte(passwordDigest(hash))) {
 		return core_auth.Principal{}, ErrUnauthorized
 	}
-	return core_auth.Principal{UserID: c.Subject, OrganizationID: orgID, Role: role}, nil
+	p := core_auth.Principal{UserID: c.Subject, OrganizationID: orgID, Role: role, ActorID: c.Actor}
+	if c.Actor != uuid.Nil {
+		var actorOrg uuid.UUID
+		var actorRole, actorHash string
+		var actorUpdated time.Time
+		err := h.pool.QueryRow(ctx, `SELECT u.organization_id,u.role::text,a.password_hash,u.updated_at FROM lmsapp.users u JOIN lmsapp.auth_details a ON a.user_id=u.id WHERE u.id=$1 AND u.status='active' AND u.archived_at IS NULL`, c.Actor).Scan(&actorOrg, &actorRole, &actorHash, &actorUpdated)
+		if err != nil || actorRole != "super_admin" || role != "owner" || actorUpdated.UnixNano() != c.ActorRevision || !hmac.Equal([]byte(c.ActorPasswordDigest), []byte(passwordDigest(actorHash))) {
+			return core_auth.Principal{}, ErrUnauthorized
+		}
+	}
+	if role == "admin" {
+		if err := h.pool.QueryRow(ctx, `SELECT ARRAY(SELECT a.subdivision_id FROM lmsapp.admin_subdivisions a JOIN lmsapp.subdivisions s ON s.id=a.subdivision_id AND s.organization_id=a.organization_id WHERE a.user_id=$1 AND a.organization_id=$2 AND s.is_active AND s.archived_at IS NULL ORDER BY a.subdivision_id)`, c.Subject, orgID).Scan(&p.SubdivisionIDs); err != nil {
+			return core_auth.Principal{}, ErrUnauthorized
+		}
+	}
+	return p, nil
 }
 
 func (h *Handler) clientIP(r *http.Request) string {

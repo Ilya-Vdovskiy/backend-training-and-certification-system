@@ -3,8 +3,19 @@ export
 
 export PROJECT_ROOT=$(shell pwd)
 
+.PHONY: env-up env-down env-cleanup env-port-forwarder-up env-port-forwarder-down \
+	migrate-create migrate-action migrate-up migrate-down backend-system-run bootstrap \
+	test frontend-install frontend-dev frontend-check frontend-build
+
+define run-migration
+docker compose run --rm --no-deps postgres-migrate \
+	-path /migrations \
+	-database "postgres://$${POSTGRES_USER}:$${POSTGRES_PASSWORD}@postgres:5432/$${POSTGRES_DB}?sslmode=disable" \
+	"$(1)"
+endef
+
 env-up:
-	@docker compose up -d postgres
+	@docker compose up -d --wait --wait-timeout 90 postgres
 
 env-down:
 	@docker compose down postgres
@@ -19,8 +30,8 @@ env-cleanup:
 		echo "Env cleanup cancelled"; \
 	fi
 
-env-port-forwarder-up:
-	@docker compose up -d port-forwarder
+env-port-forwarder-up: env-up
+	@docker compose up -d --wait --wait-timeout 90 port-forwarder
 
 env-port-forwarder-down:
 	@docker compose down port-forwarder
@@ -33,13 +44,13 @@ migrate-create:
 		echo ""; \
 		exit 1; \
 	fi; \
-	docker compose run --rm postgres-migrate \
+	docker compose run --rm --no-deps postgres-migrate \
 		create \
 		-ext sql \
 		-dir /migrations \
 		-seq "$(seq)"
 
-migrate-action:
+migrate-action: env-up
 	@if [ -z "$(action)" ]; then \
 		echo "A required parameter \"action\" is missing."; \
 		echo ""; \
@@ -47,23 +58,20 @@ migrate-action:
 		echo ""; \
 		exit 1; \
 	fi; \
-	docker compose run --rm postgres-migrate \
-		-path /migrations \
-		-database postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable \
-		"$(action)"
+	$(call run-migration,$(action))
 
-migrate-up:
-	@make migrate-action action=up
+migrate-up: env-up
+	@$(call run-migration,up)
 
-migrate-down:
-	@make migrate-action action=down
+migrate-down: env-up
+	@$(call run-migration,down)
 
-backend-system-run:
-	@export LOGGER_FOLDER=${PROJECT_ROOT}/out/logs && \
+backend-system-run: migrate-up env-port-forwarder-up
+	@export LOGGER_FOLDER="$${PROJECT_ROOT}/out/logs" && \
 	export POSTGRES_HOST=localhost && \
 	go run cmd/main.go
 
-bootstrap:
+bootstrap: migrate-up env-port-forwarder-up
 	@go run ./cmd/bootstrap
 
 test:

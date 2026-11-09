@@ -1,11 +1,21 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { request, rows, allRows, query, type Row, type List } from "../api";
+import {
+  request,
+  rows,
+  allRows,
+  query,
+  session,
+  type Row,
+  type List,
+} from "../api";
+import { validateForm } from "../forms";
 const route = useRoute(),
   router = useRouter();
 const items = ref<Row[]>([]),
   courses = ref<Row[]>([]),
+  exams = ref<Row[]>([]),
   users = ref<Row[]>([]),
   subdivisions = ref<Row[]>([]),
   loading = ref(true),
@@ -18,7 +28,9 @@ const items = ref<Row[]>([]),
   total = ref(0);
 const form = reactive({
   course_id: "",
-  target_type: "organization",
+  exam_id: "",
+  content_type: "course",
+  target_type: session.user?.role === "owner" ? "organization" : "subdivision",
   subdivision_id: "",
   user_id: "",
   due_at: "",
@@ -27,17 +39,22 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const [assignmentData, courseData, userData, subData] = await Promise.all([
-      request<List>(
-        `/admin/assignments${query({ limit: 50, offset: offset.value })}`,
-      ),
-      allRows("/admin/courses"),
-      allRows("/admin/users?role=employee"),
-      allRows("/admin/subdivisions"),
-    ]);
+    const [assignmentData, courseData, userData, subData, examData] =
+      await Promise.all([
+        request<List>(
+          `/admin/assignments${query({ limit: 50, offset: offset.value })}`,
+        ),
+        allRows("/admin/courses"),
+        allRows("/admin/users?role=employee"),
+        allRows("/admin/subdivisions"),
+        allRows("/admin/exams"),
+      ]);
     items.value = rows(assignmentData);
     total.value = assignmentData.total ?? items.value.length;
     courses.value = rows(courseData);
+    exams.value = rows(examData).filter(
+      (item) => !item.course_id && item.is_active,
+    );
     users.value = rows(userData);
     subdivisions.value = rows(subData);
   } catch (cause) {
@@ -72,10 +89,31 @@ function formatDate(value: string) {
       }).format(new Date(value))
     : "—";
 }
+function assignmentStatus(value: string) {
+  return (
+    (
+      {
+        assigned: "Назначено",
+        active: "Назначено",
+        in_progress: "В процессе",
+        completed: "Завершено",
+        overdue: "Просрочено",
+        cancelled: "Отменено",
+      } as Record<string, string>
+    )[value] || value
+  );
+}
+function canCancel(value: string) {
+  return ["assigned", "in_progress", "overdue", "active"].includes(value);
+}
 async function save() {
   formError.value = "";
+  if (!validateForm("#assignment-form")) return;
   const body: Row = {
-    course_id: form.course_id,
+    content_type: form.content_type,
+    ...(form.content_type === "course"
+      ? { course_id: form.course_id }
+      : { exam_id: form.exam_id }),
     target_type: form.target_type,
   };
   if (form.target_type === "subdivision")
@@ -86,7 +124,10 @@ async function save() {
   try {
     await request("/admin/assignments", { method: "POST", body });
     open.value = false;
-    success.value = "Курс назначен.";
+    success.value =
+      form.content_type === "course"
+        ? "Курс назначен вместе с привязанными тестами."
+        : "Тест назначен.";
     await load();
   } catch (cause) {
     formError.value = (cause as Error).message;
@@ -95,7 +136,10 @@ async function save() {
   }
 }
 async function cancel(item: Row) {
-  if (!confirm(`Отменить назначение курса «${item.course_title}»?`)) return;
+  if (
+    !confirm(`Отменить назначение «${item.course_title || item.exam_title}»?`)
+  )
+    return;
   try {
     await request(`/admin/assignments/${item.id}/cancel`, { method: "POST" });
     success.value = "Назначение отменено.";
@@ -122,7 +166,7 @@ function changePage(direction: number) {
         formError = '';
       "
     >
-      Назначить курс
+      Назначить обучение
     </button>
   </div>
   <div v-if="success" class="notice-box success-box" role="status">
@@ -133,13 +177,14 @@ function changePage(direction: number) {
   </div>
   <div v-if="loading" class="loading">Загружаем назначения…</div>
   <div v-else-if="!error && !items.length" class="empty">
-    Назначений пока нет. Опубликуйте курс и назначьте его команде.
+    Назначений пока нет. Опубликуйте курс или включите тест и назначьте его
+    команде.
   </div>
   <div v-else-if="!error" class="table-wrap">
     <table class="data-table">
       <thead>
         <tr>
-          <th>Курс</th>
+          <th>Курс / тест</th>
           <th>Кому</th>
           <th>Срок</th>
           <th>Состояние</th>
@@ -149,9 +194,15 @@ function changePage(direction: number) {
       <tbody>
         <tr v-for="item in items" :key="item.id">
           <td>
-            <div class="row-title">{{ item.course_title }}</div>
+            <div class="row-title">
+              {{ item.course_title || item.exam_title || "Обучение" }}
+            </div>
             <div class="row-subtitle">
-              Назначен {{ formatDate(item.assigned_at) }}
+              {{ item.content_type === "exam" ? "Тест" : "Курс" }} ·
+              {{ formatDate(item.assigned_at) }}
+              <span v-if="item.linked_exam_ids?.length">
+                · тестов: {{ item.linked_exam_ids.length }}</span
+              >
             </div>
           </td>
           <td>{{ targetName(item) }}</td>
@@ -160,24 +211,22 @@ function changePage(direction: number) {
             <span
               class="badge"
               :class="
-                item.status === 'active'
+                item.status === 'assigned' ||
+                item.status === 'active' ||
+                item.status === 'completed'
                   ? 'positive'
-                  : item.status === 'cancelled'
+                  : item.status === 'cancelled' || item.status === 'overdue'
                     ? 'negative'
-                    : ''
+                    : item.status === 'in_progress'
+                      ? 'warning'
+                      : ''
               "
-              >{{
-                item.status === "active"
-                  ? "Активно"
-                  : item.status === "cancelled"
-                    ? "Отменено"
-                    : item.status
-              }}</span
+              >{{ assignmentStatus(item.status) }}</span
             >
           </td>
           <td class="align-right">
             <button
-              v-if="item.status === 'active'"
+              v-if="canCancel(item.status)"
               class="link small"
               style="color: var(--negative)"
               @click="cancel(item)"
@@ -206,21 +255,30 @@ function changePage(direction: number) {
       class="side-panel-content"
       role="dialog"
       aria-modal="true"
-      aria-label="Назначить курс"
+      aria-label="Назначить обучение"
     >
       <div class="side-panel-head">
         <div>
-          <h1>Назначить курс</h1>
-          <p class="muted">Выберите курс, получателей и срок.</p>
+          <h1>Назначить обучение</h1>
+          <p class="muted">
+            Выберите курс или отдельный тест, получателей и срок.
+          </p>
         </div>
         <button class="icon-button" aria-label="Закрыть" @click="open = false">
           ×
         </button>
       </div>
       <div v-if="formError" class="error-box" role="alert">{{ formError }}</div>
-      <form @submit.prevent="save">
+      <form id="assignment-form" @submit.prevent="save">
         <div class="stack">
           <div class="field">
+            <label for="assign-type">Тип обучения</label
+            ><select id="assign-type" v-model="form.content_type" required>
+              <option value="course">Курс с привязанными тестами</option>
+              <option value="exam">Отдельный тест</option>
+            </select>
+          </div>
+          <div v-if="form.content_type === 'course'" class="field">
             <label for="assign-course">Курс</label
             ><select id="assign-course" v-model="form.course_id" required>
               <option value="">Выберите опубликованный курс</option>
@@ -235,10 +293,26 @@ function changePage(direction: number) {
               </option>
             </select>
           </div>
+          <div v-else class="field">
+            <label for="assign-exam">Тест</label
+            ><select id="assign-exam" v-model="form.exam_id" required>
+              <option value="">Выберите активный тест без курса</option>
+              <option v-for="exam in exams" :key="exam.id" :value="exam.id">
+                {{ exam.title }}
+              </option></select
+            ><small class="muted"
+              >Тесты, привязанные к курсу, назначаются вместе с курсом.</small
+            >
+          </div>
           <div class="field">
             <label for="assign-target">Получатели</label
-            ><select id="assign-target" v-model="form.target_type">
-              <option value="organization">Вся организация</option>
+            ><select id="assign-target" v-model="form.target_type" required>
+              <option
+                v-if="session.user?.role === 'owner'"
+                value="organization"
+              >
+                Вся организация
+              </option>
               <option value="subdivision">Подразделение</option>
               <option value="user">Сотрудник</option>
             </select>

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
 	core_postgres_pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool"
 	"github.com/google/uuid"
 )
@@ -57,5 +58,32 @@ func TestInputValidateNestedPositionsAndContent(t *testing.T) {
 				t.Fatal("expected validation error")
 			}
 		})
+	}
+}
+
+func TestForbiddenScopeMapsTo403(t *testing.T) {
+	w := httptest.NewRecorder()
+	respondDB(w, resourcescope.ErrForbidden)
+	if w.Code != 403 {
+		t.Fatalf("status=%d", w.Code)
+	}
+}
+
+func TestTypedBlockContent(t *testing.T) {
+	valid := map[string]string{"text": `{"text":"Paragraph one\n\nParagraph two","custom":"preserved"}`, "list": `{"items":["First"]}`, "checklist": `{"items":[{"text":"Check","checked":false}]}`, "quote": `{"text":"Quote","author":null}`, "warning": `{"text":"Careful"}`, "image": `{"caption":""}`}
+	for kind, raw := range valid {
+		var content map[string]any
+		_ = json.Unmarshal([]byte(raw), &content)
+		if err := validateBlockContent(kind, content); err != nil {
+			t.Errorf("%s: %v", kind, err)
+		}
+	}
+	invalid := map[string]string{"text": `{"text":" "}`, "list": `{"items":[]}`, "checklist": `{"items":[{"checked":false}]}`, "image": `{"caption":42}`}
+	for kind, raw := range invalid {
+		var content map[string]any
+		_ = json.Unmarshal([]byte(raw), &content)
+		if err := validateBlockContent(kind, content); err == nil {
+			t.Errorf("invalid %s content accepted", kind)
+		}
 	}
 }

@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
 import { gsap } from "gsap";
-import { clearSession, session } from "./api";
+import { clearSession, session, roleLabel, returnToPlatform } from "./api";
 import { theme, toggleTheme } from "./theme";
 
 const route = useRoute();
@@ -12,39 +12,36 @@ const menuPanel = ref<HTMLElement | null>(null);
 const online = ref(navigator.onLine);
 const isLogin = computed(() => route.path === "/login");
 const title = computed(() => String(route.meta.title || "Панель"));
+const platform = computed(() => session.user?.role === "super_admin");
+const returnError = ref("");
 const items = computed(() =>
-  [
-    { path: "/", label: "Обзор", icon: "grid" },
-    { path: "/people", label: "Сотрудники", icon: "people" },
-    {
-      path: "/subdivisions",
-      label: "Подразделения",
-      icon: "layers",
-      roles: ["admin", "super_admin"],
-    },
-    { path: "/courses", label: "Курсы", icon: "book" },
-    { path: "/exams", label: "Тесты", icon: "check" },
-    { path: "/knowledge", label: "Справочник", icon: "file" },
-    { path: "/media", label: "Медиа", icon: "image" },
-    { path: "/assignments", label: "Назначения", icon: "send" },
-    { path: "/analytics", label: "Аналитика", icon: "chart" },
-    { path: "/reports", label: "Отчёты", icon: "table" },
-    {
-      path: "/organizations",
-      label: "Организации",
-      icon: "building",
-      roles: ["admin", "super_admin"],
-    },
-    {
-      path: "/settings",
-      label: "Настройки",
-      icon: "settings",
-      roles: ["admin", "super_admin"],
-    },
-  ].filter(
-    (item) => !item.roles || item.roles.includes(String(session.user?.role)),
-  ),
+  platform.value
+    ? [{ path: "/platform", label: "Организации", icon: "building" }]
+    : [
+        { path: "/", label: "Обзор", icon: "grid" },
+        { path: "/people", label: "Сотрудники", icon: "people" },
+        { path: "/subdivisions", label: "Подразделения", icon: "layers" },
+        { path: "/courses", label: "Курсы", icon: "book" },
+        { path: "/exams", label: "Тесты", icon: "check" },
+        { path: "/knowledge", label: "Справочник", icon: "file" },
+        { path: "/assignments", label: "Назначения", icon: "send" },
+        { path: "/analytics", label: "Аналитика", icon: "chart" },
+        { path: "/reports", label: "Отчёты", icon: "table" },
+        ...(session.user?.role === "owner"
+          ? [{ path: "/organization", label: "Организация", icon: "building" }]
+          : []),
+        { path: "/settings", label: "Настройки", icon: "settings" },
+      ],
 );
+async function leaveOrganization() {
+  returnError.value = "";
+  try {
+    await returnToPlatform();
+    await router.replace("/platform");
+  } catch (cause) {
+    returnError.value = (cause as Error).message;
+  }
+}
 
 const iconPaths: Record<string, string> = {
   grid: "M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z",
@@ -126,15 +123,11 @@ onUnmounted(() => {
       <div class="workspace">
         <span class="workspace-label">Рабочее пространство</span
         ><strong>{{
-          session.user?.organization_name || "Моя организация"
+          platform
+            ? "Панель платформы"
+            : session.user?.organization_name || "Моя организация"
         }}</strong
-        ><small>{{
-          session.user?.role === "super_admin"
-            ? "Суперадминистратор"
-            : session.user?.role === "admin"
-              ? "Администратор"
-              : "Менеджер"
-        }}</small>
+        ><small>{{ roleLabel(String(session.user?.role || "")) }}</small>
       </div>
       <nav class="nav-list">
         <RouterLink
@@ -196,7 +189,30 @@ onUnmounted(() => {
         >
       </header>
       <main class="sheet" id="main">
-        <div class="page"><RouterView :key="route.fullPath" /></div>
+        <div class="page">
+          <div
+            v-if="session.platform"
+            class="impersonation-banner"
+            role="status"
+          >
+            <span
+              >Вы вошли как руководитель · {{ session.user?.organization_name
+              }}<small
+                >Действия выполняются в выбранной организации.</small
+              ></span
+            ><button
+              class="button small"
+              type="button"
+              @click="leaveOrganization"
+            >
+              Вернуться в платформу
+            </button>
+          </div>
+          <div v-if="returnError" class="error-box" role="alert">
+            {{ returnError }}
+          </div>
+          <RouterView :key="route.path" />
+        </div>
       </main>
     </div>
     <div v-if="menuOpen" class="mobile-overlay" @click.self="closeMenu">
@@ -222,7 +238,9 @@ onUnmounted(() => {
         <div class="workspace">
           <span class="workspace-label">Рабочее пространство</span
           ><strong>{{
-            session.user?.organization_name || "Моя организация"
+            platform
+              ? "Панель платформы"
+              : session.user?.organization_name || "Моя организация"
           }}</strong>
         </div>
         <RouterLink

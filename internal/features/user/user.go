@@ -3,12 +3,14 @@ package user
 import (
 	"context"
 	"errors"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
 	"net/http"
 	"net/mail"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	core_auth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
 	core_http_server "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/transport/http/server"
@@ -20,9 +22,11 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-type Handler struct{ pool core_postgres_pool.Pool }
+type Handler struct {
+	pool core_postgres_pool.TransactionalPool
+}
 
-func NewHandler(pool core_postgres_pool.Pool) *Handler { return &Handler{pool: pool} }
+func NewHandler(pool core_postgres_pool.TransactionalPool) *Handler { return &Handler{pool: pool} }
 
 func (h *Handler) Routes() []core_http_server.Route {
 	return []core_http_server.Route{
@@ -37,30 +41,34 @@ func (h *Handler) Routes() []core_http_server.Route {
 }
 
 type User struct {
-	ID             uuid.UUID  `json:"id"`
-	OrganizationID uuid.UUID  `json:"organization_id"`
-	SubdivisionID  uuid.UUID  `json:"subdivision_id"`
-	LastName       string     `json:"last_name"`
-	FirstName      string     `json:"first_name"`
-	MiddleName     *string    `json:"middle_name"`
-	Role           string     `json:"role"`
-	Status         string     `json:"status"`
-	Position       string     `json:"position"`
-	Email          string     `json:"email"`
-	HiredAt        *time.Time `json:"hired_at"`
-	AvatarURL      *string    `json:"avatar_url"`
-	LastLogin      *time.Time `json:"last_login"`
-	ArchivedAt     *time.Time `json:"archived_at"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
-	PhoneNumber    *string    `json:"phone_number"`
+	ID             uuid.UUID   `json:"id"`
+	OrganizationID uuid.UUID   `json:"organization_id"`
+	SubdivisionID  uuid.UUID   `json:"subdivision_id"`
+	LastName       string      `json:"last_name"`
+	FirstName      string      `json:"first_name"`
+	MiddleName     *string     `json:"middle_name"`
+	Role           string      `json:"role"`
+	Status         string      `json:"status"`
+	Position       string      `json:"position"`
+	Email          string      `json:"email"`
+	HiredAt        *time.Time  `json:"hired_at"`
+	AvatarURL      *string     `json:"avatar_url"`
+	LastLogin      *time.Time  `json:"last_login"`
+	ArchivedAt     *time.Time  `json:"archived_at"`
+	CreatedAt      time.Time   `json:"created_at"`
+	UpdatedAt      time.Time   `json:"updated_at"`
+	PhoneNumber    *string     `json:"phone_number"`
+	Telegram       *string     `json:"telegram"`
+	Whatsapp       *string     `json:"whatsapp"`
+	VK             *string     `json:"vk"`
+	SubdivisionIDs []uuid.UUID `json:"subdivision_ids"`
 }
 
-const columns = `id, organization_id, subdivision_id, last_name, first_name, middle_name, role::text, status::text, position, email, hired_at, avatar_url, last_login, archived_at, created_at, updated_at, phone_number`
+const columns = `id, organization_id, subdivision_id, last_name, first_name, middle_name, role::text, status::text, position, email, hired_at, avatar_url, last_login, archived_at, created_at, updated_at, phone_number, telegram, whatsapp, vk`
 
 func scan(s interface{ Scan(...any) error }) (User, error) {
 	var u User
-	err := s.Scan(&u.ID, &u.OrganizationID, &u.SubdivisionID, &u.LastName, &u.FirstName, &u.MiddleName, &u.Role, &u.Status, &u.Position, &u.Email, &u.HiredAt, &u.AvatarURL, &u.LastLogin, &u.ArchivedAt, &u.CreatedAt, &u.UpdatedAt, &u.PhoneNumber)
+	err := s.Scan(&u.ID, &u.OrganizationID, &u.SubdivisionID, &u.LastName, &u.FirstName, &u.MiddleName, &u.Role, &u.Status, &u.Position, &u.Email, &u.HiredAt, &u.AvatarURL, &u.LastLogin, &u.ArchivedAt, &u.CreatedAt, &u.UpdatedAt, &u.PhoneNumber, &u.Telegram, &u.Whatsapp, &u.VK)
 	return u, err
 }
 
@@ -73,6 +81,9 @@ func parseHiredAt(value string) (time.Time, bool) {
 }
 
 func validAvatarURL(value string) bool {
+	if _, ok := localAssetID(value); ok {
+		return true
+	}
 	if len(value) > 2048 {
 		return false
 	}
@@ -89,13 +100,24 @@ func validEmail(s string) bool {
 	return err == nil && a.Address == s && len(s) <= 100
 }
 func validRole(actor core_auth.Principal, role string) bool {
-	if actor.Role == "super_admin" {
-		return role == "admin" || role == "manager" || role == "employee"
+	if actor.Role == "owner" {
+		return role == "owner" || role == "admin" || role == "employee"
 	}
-	if actor.Role == "admin" {
-		return role == "manager" || role == "employee"
+	return actor.Role == "admin" && role == "employee"
+}
+func validContact(v *string) bool {
+	if v == nil {
+		return true
 	}
-	return role == "employee"
+	if !validLength(*v, 1, 255) {
+		return false
+	}
+	for _, r := range *v {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 func validStatus(s string) bool {
 	return s == "active" || s == "training" || s == "vacation" || s == "blocked"
@@ -114,22 +136,29 @@ func dbStatus(err error) int {
 }
 
 type createRequest struct {
-	SubdivisionID uuid.UUID `json:"subdivision_id"`
-	LastName      string    `json:"last_name"`
-	FirstName     string    `json:"first_name"`
-	MiddleName    *string   `json:"middle_name"`
-	Role          string    `json:"role"`
-	Status        string    `json:"status"`
-	Position      string    `json:"position"`
-	Email         string    `json:"email"`
-	Login         string    `json:"login"`
-	Password      string    `json:"password"`
-	PhoneNumber   *string   `json:"phone_number"`
-	HiredAt       *string   `json:"hired_at"`
-	AvatarURL     *string   `json:"avatar_url"`
+	SubdivisionID  uuid.UUID   `json:"subdivision_id"`
+	LastName       string      `json:"last_name"`
+	FirstName      string      `json:"first_name"`
+	MiddleName     *string     `json:"middle_name"`
+	Role           string      `json:"role"`
+	Status         string      `json:"status"`
+	Position       string      `json:"position"`
+	Email          string      `json:"email"`
+	Login          string      `json:"login"`
+	Password       string      `json:"password"`
+	PhoneNumber    *string     `json:"phone_number"`
+	HiredAt        *string     `json:"hired_at"`
+	AvatarURL      *string     `json:"avatar_url"`
+	Telegram       *string     `json:"telegram"`
+	Whatsapp       *string     `json:"whatsapp"`
+	VK             *string     `json:"vk"`
+	SubdivisionIDs []uuid.UUID `json:"subdivision_ids"`
 }
 
 func (v createRequest) valid(p core_auth.Principal) bool {
+	if !validContact(v.Telegram) || !validContact(v.Whatsapp) || !validContact(v.VK) || !resourcescope.ValidIDs(v.SubdivisionIDs) || v.Role != "admin" && len(v.SubdivisionIDs) > 0 {
+		return false
+	}
 	if v.SubdivisionID == uuid.Nil || !validLength(v.LastName, 1, 50) || !validLength(v.FirstName, 1, 50) || !validLength(v.Position, 1, 50) || !validEmail(v.Email) || !loginPattern.MatchString(v.Login) || !validRole(p, v.Role) || !validStatus(v.Status) || len(v.Password) < 12 || len(v.Password) > 72 {
 		return false
 	}
@@ -153,45 +182,71 @@ func (v createRequest) valid(p core_auth.Principal) bool {
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	p, ok := adminapi.Principal(r)
 	if !ok {
-		adminapi.Error(w, http.StatusUnauthorized, "unauthorized")
+		adminapi.Error(w, 403, "forbidden")
 		return
 	}
 	var v createRequest
 	if adminapi.Decode(r, &v) != nil || !v.valid(p) {
-		adminapi.Error(w, http.StatusBadRequest, "invalid request")
+		adminapi.Error(w, 400, "invalid request")
+		return
+	}
+	if !p.CanAccessSubdivision(v.SubdivisionID) {
+		adminapi.Error(w, 403, "subdivision outside permitted scope")
+		return
+	}
+	if v.Role == "admin" && len(v.SubdivisionIDs) == 0 {
+		v.SubdivisionIDs = []uuid.UUID{v.SubdivisionID}
+	}
+	if v.Role == "admin" && !resourcescope.Contains(v.SubdivisionIDs, v.SubdivisionID) {
+		adminapi.Error(w, 400, "primary subdivision must be managed")
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(v.Password), 12)
 	if err != nil {
-		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
+		adminapi.Error(w, 503, "service unavailable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		adminapi.Error(w, 503, "service unavailable")
+		return
+	}
+	defer tx.Rollback(ctx)
+	if err = resourcescope.Validate(ctx, tx, p, appendUnique(v.SubdivisionIDs, v.SubdivisionID)); err != nil {
+		adminapi.Error(w, 400, "invalid subdivisions")
+		return
+	}
+	if err = validateAvatar(ctx, tx, p, v.AvatarURL, []uuid.UUID{v.SubdivisionID}); err != nil {
+		adminapi.Error(w, 400, "invalid avatar")
+		return
+	}
 	var hiredAt *time.Time
 	if v.HiredAt != nil {
 		date, _ := parseHiredAt(*v.HiredAt)
 		hiredAt = &date
 	}
-	// Both inserts execute atomically as one SQL statement. The tenant-qualified SELECT blocks foreign subdivision IDs.
-	query := `WITH inserted AS (
-		INSERT INTO lmsapp.users (organization_id,subdivision_id,last_name,first_name,middle_name,role,status,position,email,phone_number,hired_at,avatar_url)
-		SELECT $1,s.id,$3,$4,$5,$6::lmsapp.user_role,$7::lmsapp.user_status,$8,$9,$10,$11,$12
-		FROM lmsapp.subdivisions s WHERE s.id=$2 AND s.organization_id=$1 AND s.is_active=true AND s.archived_at IS NULL
-		RETURNING ` + columns + `), credential AS (
-		INSERT INTO lmsapp.auth_details(user_id,login,password_hash)
-		SELECT id,$13,$14 FROM inserted RETURNING user_id)
-		SELECT ` + columns + ` FROM inserted JOIN credential ON credential.user_id=inserted.id`
-	u, err := scan(h.pool.QueryRow(ctx, query, p.OrganizationID, v.SubdivisionID, strings.TrimSpace(v.LastName), strings.TrimSpace(v.FirstName), v.MiddleName, v.Role, v.Status, strings.TrimSpace(v.Position), strings.ToLower(v.Email), v.PhoneNumber, hiredAt, v.AvatarURL, strings.ToLower(v.Login), string(hash)))
-	if errors.Is(err, core_postgres_pool.ErrNoRows) {
-		adminapi.Error(w, http.StatusBadRequest, "invalid subdivision")
-		return
+	u, err := scan(tx.QueryRow(ctx, `INSERT INTO lmsapp.users(organization_id,subdivision_id,last_name,first_name,middle_name,role,status,position,email,phone_number,hired_at,avatar_url,telegram,whatsapp,vk) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING `+columns, p.OrganizationID, v.SubdivisionID, strings.TrimSpace(v.LastName), strings.TrimSpace(v.FirstName), v.MiddleName, v.Role, v.Status, strings.TrimSpace(v.Position), strings.ToLower(v.Email), v.PhoneNumber, hiredAt, v.AvatarURL, v.Telegram, v.Whatsapp, v.VK))
+	if err == nil {
+		_, err = tx.Exec(ctx, `INSERT INTO lmsapp.auth_details(user_id,login,password_hash) VALUES($1,$2,$3)`, u.ID, strings.ToLower(v.Login), string(hash))
+	}
+	if err == nil && v.Role == "admin" {
+		err = replaceScopes(ctx, tx, p.OrganizationID, u.ID, v.SubdivisionIDs)
 	}
 	if err != nil {
 		adminapi.Error(w, dbStatus(err), "could not create user")
 		return
 	}
-	adminapi.JSON(w, http.StatusCreated, u)
+	if err = tx.Commit(ctx); err != nil {
+		adminapi.Error(w, dbStatus(err), "could not create user")
+		return
+	}
+	u.SubdivisionIDs = []uuid.UUID{}
+	if v.Role == "admin" {
+		u.SubdivisionIDs = v.SubdivisionIDs
+	}
+	adminapi.JSON(w, 201, u)
 }
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
@@ -213,11 +268,12 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
 	rows, err := h.pool.Query(ctx, `SELECT `+columns+` FROM lmsapp.users
-		WHERE organization_id=$1 AND ($2='' OR first_name ILIKE $2 ESCAPE '\' OR last_name ILIKE $2 ESCAPE '\' OR email ILIKE $2 ESCAPE '\' OR position ILIKE $2 ESCAPE '\' OR (first_name || ' ' || last_name) ILIKE $2 ESCAPE '\')
+		WHERE organization_id=$1 AND role<>'super_admin' AND ($2='' OR first_name ILIKE $2 ESCAPE '\' OR last_name ILIKE $2 ESCAPE '\' OR email ILIKE $2 ESCAPE '\' OR position ILIKE $2 ESCAPE '\' OR (first_name || ' ' || last_name) ILIKE $2 ESCAPE '\')
 		AND ($3='' OR role::text=$3) AND ($4='' OR status::text=$4)
 		AND ($4='archived' OR archived_at IS NULL)
 		AND ($5::uuid IS NULL OR subdivision_id=$5)
-		ORDER BY created_at DESC,id LIMIT $6 OFFSET $7`, p.OrganizationID, filters.Pattern, filters.Role, filters.Status, filters.SubdivisionID, limit, offset)
+ AND ($8::uuid[] IS NULL OR subdivision_id=ANY($8::uuid[]) AND role IN ('employee','admin'))
+		ORDER BY created_at DESC,id LIMIT $6 OFFSET $7`, p.OrganizationID, filters.Pattern, filters.Role, filters.Status, filters.SubdivisionID, limit, offset, p.ScopeIDs())
 	if err != nil {
 		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
 		return
@@ -234,6 +290,11 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	if rows.Err() != nil {
 		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
+		return
+	}
+	rows.Close()
+	if err := h.loadScopes(ctx, result); err != nil {
+		adminapi.Error(w, 503, "service unavailable")
 		return
 	}
 	adminapi.JSON(w, http.StatusOK, result)
@@ -258,7 +319,7 @@ func parseListFilters(r *http.Request) (listFilters, error) {
 		q = strings.ReplaceAll(q, `_`, `\_`)
 		f.Pattern = "%" + q + "%"
 	}
-	if f.Role != "" && f.Role != "super_admin" && f.Role != "admin" && f.Role != "manager" && f.Role != "employee" {
+	if f.Role != "" && f.Role != "owner" && f.Role != "admin" && f.Role != "employee" {
 		return listFilters{}, adminapi.ErrInvalid
 	}
 	if f.Status != "" && f.Status != "active" && f.Status != "training" && f.Status != "vacation" && f.Status != "blocked" && f.Status != "archived" {
@@ -287,7 +348,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	u, err := scan(h.pool.QueryRow(ctx, `SELECT `+columns+` FROM lmsapp.users WHERE id=$1 AND organization_id=$2 AND archived_at IS NULL`, id, p.OrganizationID))
+	u, err := scan(h.pool.QueryRow(ctx, `SELECT `+columns+` FROM lmsapp.users WHERE id=$1 AND organization_id=$2 AND archived_at IS NULL AND role<>'super_admin' AND ($3::uuid[] IS NULL OR subdivision_id=ANY($3::uuid[]) AND role IN ('employee','admin'))`, id, p.OrganizationID, p.ScopeIDs()))
 	if errors.Is(err, core_postgres_pool.ErrNoRows) {
 		adminapi.Error(w, http.StatusNotFound, "user not found")
 		return
@@ -296,25 +357,40 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
 		return
 	}
-	adminapi.JSON(w, http.StatusOK, u)
+	items := []User{u}
+	if err := h.loadScopes(ctx, items); err != nil {
+		adminapi.Error(w, 503, "service unavailable")
+		return
+	}
+	adminapi.JSON(w, http.StatusOK, items[0])
 }
 
 type patchRequest struct {
-	SubdivisionID *uuid.UUID                       `json:"subdivision_id"`
-	LastName      *string                          `json:"last_name"`
-	FirstName     *string                          `json:"first_name"`
-	MiddleName    core_http_types.Nullable[string] `json:"middle_name"`
-	Role          *string                          `json:"role"`
-	Status        *string                          `json:"status"`
-	Position      *string                          `json:"position"`
-	Email         *string                          `json:"email"`
-	HiredAt       core_http_types.Nullable[string] `json:"hired_at"`
-	PhoneNumber   core_http_types.Nullable[string] `json:"phone_number"`
-	AvatarURL     core_http_types.Nullable[string] `json:"avatar_url"`
+	SubdivisionID  *uuid.UUID                       `json:"subdivision_id"`
+	LastName       *string                          `json:"last_name"`
+	FirstName      *string                          `json:"first_name"`
+	MiddleName     core_http_types.Nullable[string] `json:"middle_name"`
+	Role           *string                          `json:"role"`
+	Status         *string                          `json:"status"`
+	Position       *string                          `json:"position"`
+	Email          *string                          `json:"email"`
+	HiredAt        core_http_types.Nullable[string] `json:"hired_at"`
+	PhoneNumber    core_http_types.Nullable[string] `json:"phone_number"`
+	AvatarURL      core_http_types.Nullable[string] `json:"avatar_url"`
+	Telegram       core_http_types.Nullable[string] `json:"telegram"`
+	Whatsapp       core_http_types.Nullable[string] `json:"whatsapp"`
+	VK             core_http_types.Nullable[string] `json:"vk"`
+	SubdivisionIDs *[]uuid.UUID                     `json:"subdivision_ids"`
 }
 
 func (v patchRequest) valid(p core_auth.Principal) bool {
-	if v.SubdivisionID == nil && v.LastName == nil && v.FirstName == nil && !v.MiddleName.Set && v.Role == nil && v.Status == nil && v.Position == nil && v.Email == nil && !v.HiredAt.Set && !v.PhoneNumber.Set && !v.AvatarURL.Set {
+	if !validContact(v.Telegram.Value) || !validContact(v.Whatsapp.Value) || !validContact(v.VK.Value) {
+		return false
+	}
+	if v.SubdivisionIDs != nil && (p.Role != "owner" || !resourcescope.ValidIDs(*v.SubdivisionIDs)) {
+		return false
+	}
+	if v.SubdivisionID == nil && v.LastName == nil && v.FirstName == nil && !v.MiddleName.Set && v.Role == nil && v.Status == nil && v.Position == nil && v.Email == nil && !v.HiredAt.Set && !v.PhoneNumber.Set && !v.AvatarURL.Set && !v.Telegram.Set && !v.Whatsapp.Set && !v.VK.Set && v.SubdivisionIDs == nil {
 		return false
 	}
 	if v.SubdivisionID != nil && *v.SubdivisionID == uuid.Nil {
@@ -357,53 +433,135 @@ func (v patchRequest) valid(p core_auth.Principal) bool {
 func (h *Handler) Patch(w http.ResponseWriter, r *http.Request) {
 	p, ok := adminapi.Principal(r)
 	if !ok {
-		adminapi.Error(w, http.StatusUnauthorized, "unauthorized")
+		adminapi.Error(w, 403, "forbidden")
 		return
 	}
 	id, err := adminapi.ID(r)
 	if err != nil {
-		adminapi.Error(w, http.StatusBadRequest, "invalid id")
+		adminapi.Error(w, 400, "invalid id")
 		return
 	}
 	if id == p.UserID {
-		adminapi.Error(w, http.StatusForbidden, "cannot modify own account")
+		adminapi.Error(w, 403, "cannot modify own account")
 		return
 	}
 	var v patchRequest
 	if adminapi.Decode(r, &v) != nil || !v.valid(p) {
-		adminapi.Error(w, http.StatusBadRequest, "invalid request")
+		adminapi.Error(w, 400, "invalid request")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		adminapi.Error(w, 503, "service unavailable")
+		return
+	}
+	defer tx.Rollback(ctx)
+	// Serialize organization role/scope mutations, including concurrent ownership transfers.
+	var orgID uuid.UUID
+	if err = tx.QueryRow(ctx, `SELECT id FROM lmsapp.organizations WHERE id=$1 FOR UPDATE`, p.OrganizationID).Scan(&orgID); err != nil {
+		adminapi.Error(w, 503, "service unavailable")
+		return
+	}
+	current, err := scan(tx.QueryRow(ctx, `SELECT `+columns+` FROM lmsapp.users WHERE id=$1 AND organization_id=$2 AND archived_at IS NULL FOR UPDATE`, id, p.OrganizationID))
+	if errors.Is(err, core_postgres_pool.ErrNoRows) {
+		adminapi.Error(w, 404, "user not found")
+		return
+	}
+	if err != nil {
+		adminapi.Error(w, 503, "service unavailable")
+		return
+	}
+	if current.Role == "super_admin" || current.Role == "owner" || p.Role == "admin" && (current.Role != "employee" || !p.CanAccessSubdivision(current.SubdivisionID)) {
+		adminapi.Error(w, 403, "change not allowed")
+		return
+	}
+	sub := current.SubdivisionID
+	if v.SubdivisionID != nil {
+		sub = *v.SubdivisionID
+	}
+	if !p.CanAccessSubdivision(sub) {
+		adminapi.Error(w, 403, "subdivision outside permitted scope")
+		return
+	}
+	role := current.Role
+	if v.Role != nil {
+		role = *v.Role
+	}
+	scopes := []uuid.UUID{}
+	if role == "admin" {
+		if v.SubdivisionIDs != nil {
+			scopes = *v.SubdivisionIDs
+		} else if current.Role == "admin" {
+			if err = tx.QueryRow(ctx, `SELECT ARRAY(SELECT subdivision_id FROM lmsapp.admin_subdivisions WHERE user_id=$1 AND organization_id=$2 ORDER BY subdivision_id)`, id, p.OrganizationID).Scan(&scopes); err != nil {
+				adminapi.Error(w, 503, "service unavailable")
+				return
+			}
+		} else {
+			scopes = []uuid.UUID{sub}
+		}
+		if len(scopes) == 0 || !resourcescope.Contains(scopes, sub) {
+			adminapi.Error(w, 400, "administrator requires managed subdivisions including primary subdivision")
+			return
+		}
+	} else if v.SubdivisionIDs != nil && len(*v.SubdivisionIDs) > 0 {
+		adminapi.Error(w, 400, "only administrators have managed subdivisions")
+		return
+	}
+	if err = resourcescope.Validate(ctx, tx, p, appendUnique(scopes, sub)); err != nil {
+		adminapi.Error(w, 400, "invalid subdivisions")
+		return
+	}
+	avatar := current.AvatarURL
+	if v.AvatarURL.Set {
+		avatar = v.AvatarURL.Value
+	}
+	if v.AvatarURL.Set || sub != current.SubdivisionID {
+		if err = validateAvatar(ctx, tx, p, avatar, []uuid.UUID{sub}); err != nil {
+			adminapi.Error(w, 400, "invalid avatar")
+			return
+		}
+	}
+	if role == "owner" {
+		status := current.Status
+		if v.Status != nil {
+			status = *v.Status
+		}
+		if status != "active" {
+			adminapi.Error(w, 400, "new owner must be active")
+			return
+		}
+		// A leader transfer never creates a second owner or leaves the organization without one.
+		tag, e := tx.Exec(ctx, `UPDATE lmsapp.users SET role='admin' WHERE id=$1 AND organization_id=$2 AND role='owner' AND archived_at IS NULL`, p.UserID, p.OrganizationID)
+		if e != nil || tag.RowsAffected() != 1 {
+			adminapi.Error(w, 409, "organization owner changed")
+			return
+		}
+		if _, e = tx.Exec(ctx, `INSERT INTO lmsapp.admin_subdivisions(organization_id,user_id,subdivision_id) SELECT $1,$2,id FROM lmsapp.subdivisions WHERE organization_id=$1 AND is_active AND archived_at IS NULL ON CONFLICT DO NOTHING`, p.OrganizationID, p.UserID); e != nil {
+			adminapi.Error(w, 503, "service unavailable")
+			return
+		}
+	}
 	var hiredAt *time.Time
 	if v.HiredAt.Value != nil {
 		date, _ := parseHiredAt(*v.HiredAt.Value)
 		hiredAt = &date
 	}
-	// Current target role is checked in SQL, so tenant admins cannot alter admins or super admins.
-	query := `UPDATE lmsapp.users u SET
-		subdivision_id=COALESCE($4,u.subdivision_id),last_name=COALESCE($5,u.last_name),first_name=COALESCE($6,u.first_name),
-		role=COALESCE($7::lmsapp.user_role,u.role),status=COALESCE($8::lmsapp.user_status,u.status),
-		position=COALESCE($9,u.position),email=COALESCE($10,u.email),
-		phone_number=CASE WHEN $11 THEN $12 ELSE u.phone_number END,
-		middle_name=CASE WHEN $13 THEN $14 ELSE u.middle_name END,
-		avatar_url=CASE WHEN $15 THEN $16 ELSE u.avatar_url END,
-		hired_at=CASE WHEN $17 THEN $18 ELSE u.hired_at END
-		WHERE u.id=$1 AND u.organization_id=$2 AND u.archived_at IS NULL
-		AND ($3='super_admin' OR ($3='admin' AND u.role IN ('manager','employee')) OR ($3='manager' AND u.role='employee'))
-		AND (COALESCE($4,u.subdivision_id)=u.subdivision_id OR EXISTS(SELECT 1 FROM lmsapp.subdivisions s WHERE s.id=$4 AND s.organization_id=$2 AND s.is_active=true AND s.archived_at IS NULL))
-		RETURNING ` + columns
-	u, err := scan(h.pool.QueryRow(ctx, query, id, p.OrganizationID, p.Role, v.SubdivisionID, v.LastName, v.FirstName, v.Role, v.Status, v.Position, v.Email, v.PhoneNumber.Set, v.PhoneNumber.Value, v.MiddleName.Set, v.MiddleName.Value, v.AvatarURL.Set, v.AvatarURL.Value, v.HiredAt.Set, hiredAt))
-	if errors.Is(err, core_postgres_pool.ErrNoRows) {
-		adminapi.Error(w, http.StatusNotFound, "user not found or change not allowed")
-		return
+	u, err := scan(tx.QueryRow(ctx, `UPDATE lmsapp.users SET subdivision_id=$3,last_name=COALESCE($4,last_name),first_name=COALESCE($5,first_name),role=$6,status=COALESCE($7::lmsapp.user_status,status),position=COALESCE($8,position),email=COALESCE($9,email),phone_number=CASE WHEN $10 THEN $11 ELSE phone_number END,middle_name=CASE WHEN $12 THEN $13 ELSE middle_name END,avatar_url=CASE WHEN $14 THEN $15 ELSE avatar_url END,hired_at=CASE WHEN $16 THEN $17 ELSE hired_at END,telegram=CASE WHEN $18 THEN $19 ELSE telegram END,whatsapp=CASE WHEN $20 THEN $21 ELSE whatsapp END,vk=CASE WHEN $22 THEN $23 ELSE vk END WHERE id=$1 AND organization_id=$2 RETURNING `+columns, id, p.OrganizationID, sub, v.LastName, v.FirstName, role, v.Status, v.Position, v.Email, v.PhoneNumber.Set, v.PhoneNumber.Value, v.MiddleName.Set, v.MiddleName.Value, v.AvatarURL.Set, v.AvatarURL.Value, v.HiredAt.Set, hiredAt, v.Telegram.Set, v.Telegram.Value, v.Whatsapp.Set, v.Whatsapp.Value, v.VK.Set, v.VK.Value))
+	if err == nil {
+		err = replaceScopes(ctx, tx, p.OrganizationID, id, scopes)
 	}
 	if err != nil {
 		adminapi.Error(w, dbStatus(err), "could not update user")
 		return
 	}
-	adminapi.JSON(w, http.StatusOK, u)
+	if err = tx.Commit(ctx); err != nil {
+		adminapi.Error(w, dbStatus(err), "could not update user")
+		return
+	}
+	u.SubdivisionIDs = scopes
+	adminapi.JSON(w, 200, u)
 }
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
@@ -423,7 +581,7 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	tag, err := h.pool.Exec(ctx, `UPDATE lmsapp.users SET status='archived',archived_at=now() WHERE id=$1 AND organization_id=$2 AND archived_at IS NULL AND ($3='super_admin' OR ($3='admin' AND role IN ('manager','employee')) OR ($3='manager' AND role='employee'))`, id, p.OrganizationID, p.Role)
+	tag, err := h.pool.Exec(ctx, `UPDATE lmsapp.users SET status='archived',archived_at=now() WHERE id=$1 AND organization_id=$2 AND archived_at IS NULL AND ($3='owner' AND role IN ('admin','employee') OR $3='admin' AND role='employee' AND subdivision_id=ANY($4::uuid[]))`, id, p.OrganizationID, p.Role, p.ScopeIDs())
 	if err != nil {
 		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
 		return
@@ -435,7 +593,7 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ResetCredentials lets a manager reset credentials only for a lower-ranked account.
+// ResetCredentials enforces the same role and subdivision boundary as profile edits.
 func (h *Handler) ResetCredentials(w http.ResponseWriter, r *http.Request) {
 	p, ok := adminapi.Principal(r)
 	if !ok {
@@ -478,8 +636,8 @@ func (h *Handler) ResetCredentials(w http.ResponseWriter, r *http.Request) {
 	var updatedID uuid.UUID
 	err = h.pool.QueryRow(ctx, `UPDATE lmsapp.auth_details a SET login=COALESCE($4,a.login),password_hash=COALESCE($5,a.password_hash)
 		FROM lmsapp.users u WHERE a.user_id=u.id AND u.id=$1 AND u.organization_id=$2 AND u.archived_at IS NULL
-		AND ($3='super_admin' OR ($3='admin' AND u.role IN ('manager','employee')) OR ($3='manager' AND u.role='employee'))
-		RETURNING a.user_id`, id, p.OrganizationID, p.Role, v.Login, hash).Scan(&updatedID)
+		AND ($3='owner' AND u.role IN ('admin','employee') OR $3='admin' AND u.role='employee' AND u.subdivision_id=ANY($6::uuid[]))
+		RETURNING a.user_id`, id, p.OrganizationID, p.Role, v.Login, hash, p.ScopeIDs()).Scan(&updatedID)
 	if errors.Is(err, core_postgres_pool.ErrNoRows) {
 		adminapi.Error(w, http.StatusNotFound, "user not found or change not allowed")
 		return

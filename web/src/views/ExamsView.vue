@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
-import { request, rows, allRows, query, type Row, type List } from "../api";
+import {
+  canEditResource,
+  request,
+  rows,
+  allRows,
+  query,
+  type Row,
+  type List,
+} from "../api";
 const items = ref<Row[]>([]),
   courses = ref<Row[]>([]),
   loading = ref(true),
@@ -28,7 +36,9 @@ async function load() {
   }
 }
 const courseName = (id: string) =>
-  courses.value.find((item) => item.id === id)?.title || "—";
+  !id
+    ? "Отдельный тест"
+    : courses.value.find((item) => item.id === id)?.title || "—";
 async function action(item: Row, verb: "activate" | "archive") {
   if (verb === "archive" && !confirm(`Выключить тест «${item.title}»?`)) return;
   try {
@@ -52,7 +62,7 @@ function changePage(direction: number) {
   <div class="page-head">
     <div>
       <h1>Тесты</h1>
-      <p>Проверка знаний по курсам</p>
+      <p>Самостоятельная аттестация и тесты по курсам</p>
     </div>
     <RouterLink to="/exams/new" class="button primary">Новый тест</RouterLink>
   </div>
@@ -90,7 +100,13 @@ function changePage(direction: number) {
             <RouterLink :to="`/exams/${item.id}`" class="row-title">{{
               item.title
             }}</RouterLink>
-            <div class="row-subtitle">Проверка знаний</div>
+            <div class="row-subtitle">
+              {{
+                canEditResource(item.subdivision_ids)
+                  ? "Проверка знаний"
+                  : "Общий материал · только просмотр"
+              }}
+            </div>
           </td>
           <td>{{ courseName(item.course_id) }}</td>
           <td class="numeric">{{ item.passing_score_percent }}%</td>
@@ -106,13 +122,13 @@ function changePage(direction: number) {
               <RouterLink :to="`/exams/${item.id}`" class="link small"
                 >Открыть</RouterLink
               ><button
-                v-if="!item.is_active"
+                v-if="canEditResource(item.subdivision_ids) && !item.is_active"
                 class="link small"
                 @click="action(item, 'activate')"
               >
                 Включить</button
               ><button
-                v-else
+                v-else-if="canEditResource(item.subdivision_ids)"
                 class="link small"
                 style="color: var(--negative)"
                 @click="action(item, 'archive')"

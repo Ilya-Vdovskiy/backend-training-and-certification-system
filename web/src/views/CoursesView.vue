@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
-import { request, allRows, type Row } from "../api";
+import { canEditResource, request, allRows, type Row } from "../api";
 const items = ref<Row[]>([]),
   loading = ref(true),
   error = ref(""),
@@ -95,7 +95,12 @@ watch(status, () => {
               item.title
             }}</RouterLink>
             <div class="row-subtitle">
-              {{ item.description || "Без описания" }}
+              {{ item.description || "Без описания"
+              }}<span
+                v-if="!canEditResource(item.subdivision_ids)"
+                class="readonly-caption"
+                >Общий материал · только просмотр</span
+              >
             </div>
           </td>
           <td>
@@ -134,13 +139,19 @@ watch(status, () => {
               <RouterLink :to="`/courses/${item.id}`" class="link small"
                 >Открыть</RouterLink
               ><button
-                v-if="item.status === 'draft'"
+                v-if="
+                  canEditResource(item.subdivision_ids) &&
+                  item.status === 'draft'
+                "
                 class="link small"
                 @click="action(item, 'publish')"
               >
                 Опубликовать</button
               ><button
-                v-if="item.status !== 'archived'"
+                v-if="
+                  canEditResource(item.subdivision_ids) &&
+                  item.status !== 'archived'
+                "
                 class="link small"
                 style="color: var(--negative)"
                 @click="action(item, 'archive')"

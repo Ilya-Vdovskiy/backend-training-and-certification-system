@@ -14,7 +14,7 @@ import (
 
 var initialLoginPattern = regexp.MustCompile(`^[a-zA-Z0-9_.@+-]{3,100}$`)
 
-type initialAdminInput struct {
+type initialOwnerInput struct {
 	FirstName       string `json:"first_name"`
 	LastName        string `json:"last_name"`
 	Email           string `json:"email"`
@@ -23,7 +23,7 @@ type initialAdminInput struct {
 	SubdivisionName string `json:"subdivision_name"`
 }
 
-func (in *initialAdminInput) normalizeAndValidate() bool {
+func (in *initialOwnerInput) normalizeAndValidate() bool {
 	in.FirstName = strings.TrimSpace(in.FirstName)
 	in.LastName = strings.TrimSpace(in.LastName)
 	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
@@ -48,9 +48,9 @@ func (in *initialAdminInput) normalizeAndValidate() bool {
 	return err == nil && address.Address == in.Email
 }
 
-// initialAdmin provisions the first tenant administrator. The organization row
-// lock makes concurrent first-admin requests mutually exclusive.
-func (h *Handler) initialAdmin(w http.ResponseWriter, r *http.Request) {
+// initialOwner provisions the first organization owner. The organization row
+// lock makes concurrent first-owner requests mutually exclusive.
+func (h *Handler) initialOwner(w http.ResponseWriter, r *http.Request) {
 	p, ok := principal(r)
 	if !ok || p.Role != "super_admin" {
 		fail(w, http.StatusForbidden)
@@ -61,7 +61,7 @@ func (h *Handler) initialAdmin(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest)
 		return
 	}
-	var in initialAdminInput
+	var in initialOwnerInput
 	if decode(r, &in) != nil || !in.normalizeAndValidate() {
 		fail(w, http.StatusBadRequest)
 		return
@@ -92,7 +92,7 @@ func (h *Handler) initialAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.users WHERE organization_id=$1 AND role IN ('admin','super_admin') AND archived_at IS NULL)`, id).Scan(&exists); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.users WHERE organization_id=$1 AND role IN ('owner','super_admin') AND archived_at IS NULL)`, id).Scan(&exists); err != nil {
 		fail(w, http.StatusInternalServerError)
 		return
 	}
@@ -114,7 +114,7 @@ func (h *Handler) initialAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var userID uuid.UUID
-	err = tx.QueryRow(ctx, `INSERT INTO lmsapp.users(organization_id,subdivision_id,last_name,first_name,role,status,position,email) VALUES($1,$2,$3,$4,'admin','active','Administrator',$5) RETURNING id`, id, subdivisionID, in.LastName, in.FirstName, in.Email).Scan(&userID)
+	err = tx.QueryRow(ctx, `INSERT INTO lmsapp.users(organization_id,subdivision_id,last_name,first_name,role,status,position,email) VALUES($1,$2,$3,$4,'owner','active','Руководитель',$5) RETURNING id`, id, subdivisionID, in.LastName, in.FirstName, in.Email).Scan(&userID)
 	if err != nil {
 		if conflict(err) {
 			fail(w, http.StatusConflict)
@@ -132,9 +132,13 @@ func (h *Handler) initialAdmin(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if _, err := tx.Exec(ctx, `INSERT INTO lmsapp.platform_audit_events(actor_id,organization_id,target_user_id,action) VALUES($1,$2,$3,'assign_owner')`, p.UserID, id, userID); err != nil {
+		fail(w, http.StatusInternalServerError)
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
 		fail(w, http.StatusInternalServerError)
 		return
 	}
-	write(w, http.StatusCreated, map[string]any{"id": userID, "organization_id": id, "subdivision_id": subdivisionID, "email": in.Email, "role": "admin"})
+	write(w, http.StatusCreated, map[string]any{"id": userID, "organization_id": id, "subdivision_id": subdivisionID, "email": in.Email, "role": "owner"})
 }

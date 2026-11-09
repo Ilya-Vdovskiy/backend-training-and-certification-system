@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
 	"github.com/google/uuid"
 )
 
@@ -74,8 +75,8 @@ func parseFilters(r *http.Request) (filters, bool) {
 	return f, true
 }
 
-func (f filters) args(organizationID string) []any {
-	return []any{organizationID, uuidValue(f.userID), uuidValue(f.subdivisionID), uuidValue(f.courseID), timeValue(f.from), timeValue(f.toExclusive)}
+func (f filters) args(p coreauth.Principal) []any {
+	return []any{p.OrganizationID, uuidValue(f.userID), uuidValue(f.subdivisionID), uuidValue(f.courseID), timeValue(f.from), timeValue(f.toExclusive), p.ScopeIDs()}
 }
 
 func uuidValue(value *uuid.UUID) any {

@@ -11,6 +11,9 @@ type ResponseWriter struct {
 	statusCode int
 }
 
+// Unwrap lets net/http's ResponseController reach connection deadlines through middleware.
+func (rw *ResponseWriter) Unwrap() http.ResponseWriter { return rw.ResponseWriter }
+
 func NewResponseWriter(w http.ResponseWriter) *ResponseWriter {
 	return &ResponseWriter{
 		ResponseWriter: w,

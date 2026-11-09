@@ -41,13 +41,16 @@ func NewPool(
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse env pgxpool config: %w", err)
 	}
+	pgxconfig.ConnConfig.ConnectTimeout = config.Timeout
 
 	pool, err := pgxpool.NewWithConfig(ctx, pgxconfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create pgxpool: %w", err)
 	}
 
-	if err := pool.Ping(ctx); err != nil {
+	startupCtx, cancel := context.WithTimeout(ctx, config.Timeout)
+	defer cancel()
+	if err := pool.Ping(startupCtx); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("failed ping pgxpool: %w", err)
 	}

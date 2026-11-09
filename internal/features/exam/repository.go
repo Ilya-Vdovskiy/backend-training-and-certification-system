@@ -5,14 +5,24 @@ import (
 	"fmt"
 	"strings"
 
+	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
 	"github.com/google/uuid"
 )
 
-func (h *Handler) load(ctx context.Context, org, id uuid.UUID) (Exam, error) {
+func (h *Handler) load(ctx context.Context, p coreauth.Principal, id uuid.UUID) (Exam, error) {
+	org := p.OrganizationID
 	var e Exam
 	err := h.db.QueryRow(ctx, `SELECT id,course_id,title,description,passing_score_percent,max_attempts,time_limit_minutes,is_active,shuffle_questions,shuffle_options,created_at,updated_at FROM lmsapp.exams WHERE organization_id=$1 AND id=$2`, org, id).Scan(&e.ID, &e.CourseID, &e.Title, &e.Description, &e.PassingScorePercent, &e.MaxAttempts, &e.TimeLimitMinutes, &e.IsActive, &e.ShuffleQuestions, &e.ShuffleOptions, &e.CreatedAt, &e.UpdatedAt)
 	if err != nil {
 		return e, err
+	}
+	e.SubdivisionIDs, err = resourcescope.IDs(ctx, h.db, org, id, "exam_subdivisions", "exam_id")
+	if err != nil {
+		return e, err
+	}
+	if !resourcescope.CanRead(p, e.SubdivisionIDs) {
+		return e, resourcescope.ErrForbidden
 	}
 	e.Questions = []Question{}
 	rows, err := h.db.Query(ctx, `SELECT id,type::text,question_text,explanation,position,points FROM lmsapp.questions WHERE organization_id=$1 AND exam_id=$2 ORDER BY position`, org, id)
@@ -57,8 +67,9 @@ func (h *Handler) load(ctx context.Context, org, id uuid.UUID) (Exam, error) {
 	return e, nil
 }
 
-func (h *Handler) listRows(ctx context.Context, org uuid.UUID, courseID *uuid.UUID, limit, offset int) ([]Exam, error) {
-	rows, err := h.db.Query(ctx, `SELECT id,course_id,title,description,passing_score_percent,max_attempts,time_limit_minutes,is_active,shuffle_questions,shuffle_options,created_at,updated_at FROM lmsapp.exams WHERE organization_id=$1 AND ($4::uuid IS NULL OR course_id=$4) ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3`, org, limit, offset, courseID)
+func (h *Handler) listRows(ctx context.Context, p coreauth.Principal, courseID *uuid.UUID, limit, offset int) ([]Exam, error) {
+	org := p.OrganizationID
+	rows, err := h.db.Query(ctx, `SELECT e.id,e.course_id,e.title,e.description,e.passing_score_percent,e.max_attempts,e.time_limit_minutes,e.is_active,e.shuffle_questions,e.shuffle_options,e.created_at,e.updated_at,ARRAY(SELECT s.subdivision_id FROM lmsapp.exam_subdivisions s WHERE s.organization_id=e.organization_id AND s.exam_id=e.id ORDER BY s.subdivision_id) FROM lmsapp.exams e WHERE e.organization_id=$1 AND ($4::uuid IS NULL OR e.course_id=$4)`+resourcescope.ReadFilter("exam_subdivisions", "exam_id", "e", 5, 6)+` ORDER BY e.created_at DESC,e.id DESC LIMIT $2 OFFSET $3`, org, limit, offset, courseID, p.Role == "admin", p.ScopeIDs())
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +77,7 @@ func (h *Handler) listRows(ctx context.Context, org uuid.UUID, courseID *uuid.UU
 	items := []Exam{}
 	for rows.Next() {
 		var e Exam
-		if err = rows.Scan(&e.ID, &e.CourseID, &e.Title, &e.Description, &e.PassingScorePercent, &e.MaxAttempts, &e.TimeLimitMinutes, &e.IsActive, &e.ShuffleQuestions, &e.ShuffleOptions, &e.CreatedAt, &e.UpdatedAt); err != nil {
+		if err = rows.Scan(&e.ID, &e.CourseID, &e.Title, &e.Description, &e.PassingScorePercent, &e.MaxAttempts, &e.TimeLimitMinutes, &e.IsActive, &e.ShuffleQuestions, &e.ShuffleOptions, &e.CreatedAt, &e.UpdatedAt, &e.SubdivisionIDs); err != nil {
 			return nil, err
 		}
 		items = append(items, e)
@@ -74,7 +85,9 @@ func (h *Handler) listRows(ctx context.Context, org uuid.UUID, courseID *uuid.UU
 	return items, rows.Err()
 }
 
-func (h *Handler) save(ctx context.Context, org, id uuid.UUID, input Input, create bool) (Exam, error) {
+func (h *Handler) save(ctx context.Context, p coreauth.Principal, id uuid.UUID, input Input, create bool) (Exam, error) {
+	org := p.OrganizationID
+	input.ShuffleOptions = false
 	input.Title = strings.TrimSpace(input.Title)
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
@@ -82,36 +95,54 @@ func (h *Handler) save(ctx context.Context, org, id uuid.UUID, input Input, crea
 	}
 	defer tx.Rollback(ctx)
 	var courseStatus string
-	err = tx.QueryRow(ctx, `SELECT status::text FROM lmsapp.courses WHERE organization_id=$1 AND id=$2 FOR UPDATE`, org, input.CourseID).Scan(&courseStatus)
-	if err != nil {
-		return Exam{}, err
-	}
-	if courseStatus == "archived" {
-		return Exam{}, fmt.Errorf("course is archived: %w", errConflict)
-	}
-	if create && courseStatus == "published" {
-		var referenced bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.course_assignments WHERE organization_id=$1 AND course_id=$2) OR EXISTS(SELECT 1 FROM lmsapp.user_course_progress WHERE organization_id=$1 AND course_id=$2)`, org, input.CourseID).Scan(&referenced)
+	if input.CourseID != nil {
+		err = tx.QueryRow(ctx, `SELECT status::text FROM lmsapp.courses WHERE organization_id=$1 AND id=$2 FOR UPDATE`, org, input.CourseID).Scan(&courseStatus)
 		if err != nil {
 			return Exam{}, err
 		}
-		if referenced {
-			return Exam{}, fmt.Errorf("published course is assigned: %w", errConflict)
+		if courseStatus == "archived" {
+			return Exam{}, fmt.Errorf("course is archived: %w", errConflict)
 		}
+		courseIDs, e := resourcescope.IDs(ctx, tx, org, *input.CourseID, "course_subdivisions", "course_id")
+		if e != nil {
+			return Exam{}, e
+		}
+		if !resourcescope.CanWrite(p, courseIDs) {
+			return Exam{}, resourcescope.ErrForbidden
+		}
+		if len(input.SubdivisionIDs) > 0 && (!resourcescope.Subset(input.SubdivisionIDs, courseIDs) || !resourcescope.Subset(courseIDs, input.SubdivisionIDs)) {
+			return Exam{}, fmt.Errorf("exam scope must match course scope: %w", errInvalid)
+		}
+		input.SubdivisionIDs = courseIDs
+		if courseStatus == "published" {
+			var used bool
+			if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.course_assignments WHERE organization_id=$1 AND course_id=$2) OR EXISTS(SELECT 1 FROM lmsapp.user_course_progress WHERE organization_id=$1 AND course_id=$2)`, org, input.CourseID).Scan(&used); err != nil {
+				return Exam{}, err
+			}
+			if used {
+				return Exam{}, fmt.Errorf("published course is assigned: %w", errConflict)
+			}
+		}
+	}
+	if err = resourcescope.Validate(ctx, tx, p, input.SubdivisionIDs); err != nil {
+		return Exam{}, err
 	}
 	if create {
 		err = tx.QueryRow(ctx, `INSERT INTO lmsapp.exams(organization_id,course_id,title,description,passing_score_percent,max_attempts,time_limit_minutes,shuffle_questions,shuffle_options) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, org, input.CourseID, input.Title, input.Description, input.PassingScorePercent, input.MaxAttempts, input.TimeLimitMinutes, input.ShuffleQuestions, input.ShuffleOptions).Scan(&id)
 	} else {
-		var currentCourse uuid.UUID
+		var currentCourse *uuid.UUID
 		err = tx.QueryRow(ctx, `SELECT course_id FROM lmsapp.exams WHERE organization_id=$1 AND id=$2 FOR UPDATE`, org, id).Scan(&currentCourse)
 		if err != nil {
 			return Exam{}, err
 		}
-		if currentCourse != input.CourseID {
+		if err = resourcescope.Check(ctx, tx, p, id, "exam_subdivisions", "exam_id", true); err != nil {
+			return Exam{}, err
+		}
+		if !sameCourse(currentCourse, input.CourseID) {
 			return Exam{}, fmt.Errorf("exam course cannot be changed: %w", errConflict)
 		}
 		var attempts bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.exam_attempts WHERE organization_id=$1 AND exam_id=$2)`, org, id).Scan(&attempts)
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.exam_attempts WHERE organization_id=$1 AND exam_id=$2) OR EXISTS(SELECT 1 FROM lmsapp.course_assignments WHERE organization_id=$1 AND exam_id=$2 AND status<>'cancelled')`, org, id).Scan(&attempts)
 		if err != nil {
 			return Exam{}, err
 		}
@@ -136,6 +167,9 @@ func (h *Handler) save(ctx context.Context, org, id uuid.UUID, input Input, crea
 	if err != nil {
 		return Exam{}, err
 	}
+	if err = resourcescope.Replace(ctx, tx, org, id, input.SubdivisionIDs, "exam_subdivisions", "exam_id"); err != nil {
+		return Exam{}, err
+	}
 	for _, q := range input.Questions {
 		var qid uuid.UUID
 		err = tx.QueryRow(ctx, `INSERT INTO lmsapp.questions(organization_id,exam_id,type,question_text,explanation,position,points) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`, org, id, q.Type, strings.TrimSpace(q.Text), q.Explanation, q.Position, q.Points).Scan(&qid)
@@ -152,44 +186,60 @@ func (h *Handler) save(ctx context.Context, org, id uuid.UUID, input Input, crea
 	if err = tx.Commit(ctx); err != nil {
 		return Exam{}, err
 	}
-	return h.load(ctx, org, id)
+	return h.load(ctx, p, id)
 }
 
-func (h *Handler) changeActive(ctx context.Context, org, id uuid.UUID, active bool) (Exam, error) {
+func sameCourse(a, b *uuid.UUID) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
+}
+func (h *Handler) changeActive(ctx context.Context, p coreauth.Principal, id uuid.UUID, active bool) (Exam, error) {
+	org := p.OrganizationID
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
 		return Exam{}, err
 	}
 	defer tx.Rollback(ctx)
 	var current bool
-	var courseID uuid.UUID
-	var courseStatus string
-	err = tx.QueryRow(ctx, `SELECT e.is_active,e.course_id,c.status::text FROM lmsapp.exams e JOIN lmsapp.courses c ON c.id=e.course_id AND c.organization_id=e.organization_id WHERE e.organization_id=$1 AND e.id=$2 FOR UPDATE OF e,c`, org, id).Scan(&current, &courseID, &courseStatus)
-	if err != nil {
+	var courseID *uuid.UUID
+	if err = tx.QueryRow(ctx, `SELECT course_id FROM lmsapp.exams WHERE organization_id=$1 AND id=$2`, org, id).Scan(&courseID); err != nil {
 		return Exam{}, err
 	}
-	if active && courseStatus == "archived" {
-		return Exam{}, fmt.Errorf("course is archived: %w", errConflict)
+	if courseID != nil {
+		var locked uuid.UUID
+		if err = tx.QueryRow(ctx, `SELECT id FROM lmsapp.courses WHERE organization_id=$1 AND id=$2 FOR UPDATE`, org, courseID).Scan(&locked); err != nil {
+			return Exam{}, err
+		}
+	}
+	if err = tx.QueryRow(ctx, `SELECT is_active,course_id FROM lmsapp.exams WHERE organization_id=$1 AND id=$2 FOR UPDATE`, org, id).Scan(&current, &courseID); err != nil {
+		return Exam{}, err
+	}
+	if err = resourcescope.Check(ctx, tx, p, id, "exam_subdivisions", "exam_id", true); err != nil {
+		return Exam{}, err
 	}
 	if current == active {
 		return Exam{}, fmt.Errorf("exam already in requested state: %w", errConflict)
 	}
-	if courseStatus == "published" {
-		var referenced bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.course_assignments WHERE organization_id=$1 AND course_id=$2) OR EXISTS(SELECT 1 FROM lmsapp.user_course_progress WHERE organization_id=$1 AND course_id=$2) OR EXISTS(SELECT 1 FROM lmsapp.exam_attempts WHERE organization_id=$1 AND exam_id=$3)`, org, courseID, id).Scan(&referenced)
-		if err != nil {
+	if courseID != nil {
+		var status string
+		if err = tx.QueryRow(ctx, `SELECT status::text FROM lmsapp.courses WHERE organization_id=$1 AND id=$2 FOR UPDATE`, org, courseID).Scan(&status); err != nil {
 			return Exam{}, err
 		}
-		if referenced {
-			return Exam{}, fmt.Errorf("published exam is in use: %w", errConflict)
+		if active && status == "archived" {
+			return Exam{}, fmt.Errorf("course is archived: %w", errConflict)
 		}
 	}
-	_, err = tx.Exec(ctx, `UPDATE lmsapp.exams SET is_active=$3 WHERE organization_id=$1 AND id=$2`, org, id, active)
-	if err != nil {
+	var used bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.course_assignments WHERE organization_id=$1 AND (exam_id=$2 OR course_id=$3) AND status<>'cancelled') OR EXISTS(SELECT 1 FROM lmsapp.exam_attempts WHERE organization_id=$1 AND exam_id=$2)`, org, id, courseID).Scan(&used); err != nil {
+		return Exam{}, err
+	}
+	if used {
+		return Exam{}, fmt.Errorf("exam is in use: %w", errConflict)
+	}
+	if _, err = tx.Exec(ctx, `UPDATE lmsapp.exams SET is_active=$3 WHERE organization_id=$1 AND id=$2`, org, id, active); err != nil {
 		return Exam{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return Exam{}, err
 	}
-	return h.load(ctx, org, id)
+	return h.load(ctx, p, id)
 }

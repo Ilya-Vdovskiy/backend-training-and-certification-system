@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
+
 	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
 	server "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/transport/http/server"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/adminapi"
@@ -117,17 +119,17 @@ func (h *Handler) Routes() []server.Route {
 		{Method: http.MethodDelete, Path: "/admin/collections/{id}/items/{item_id}", Handler: h.deleteItem},
 	}
 }
-func principal(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+func principal(w http.ResponseWriter, r *http.Request) (coreauth.Principal, bool) {
 	p, ok := coreauth.FromContext(r.Context())
 	if !ok || p.UserID == uuid.Nil || p.OrganizationID == uuid.Nil {
 		adminapi.Error(w, 401, "authentication required")
-		return uuid.Nil, false
+		return p, false
 	}
-	if !coreauth.CanManage(p.Role) {
+	if p.Role != "owner" && p.Role != "admin" {
 		adminapi.Error(w, 403, "insufficient permissions")
-		return uuid.Nil, false
+		return p, false
 	}
-	return p.OrganizationID, true
+	return p, true
 }
 func collectionID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	id, err := uuid.Parse(r.PathValue("id"))
@@ -146,6 +148,14 @@ func itemID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	return id, true
 }
 func databaseError(w http.ResponseWriter, err error) {
+	if errors.Is(err, resourcescope.ErrForbidden) {
+		adminapi.Error(w, 403, "resource outside permitted subdivisions")
+		return
+	}
+	if errors.Is(err, resourcescope.ErrInvalid) {
+		adminapi.Error(w, 400, "invalid subdivision_ids")
+		return
+	}
 	if errors.Is(err, core_postgres_pool.ErrNoRows) {
 		adminapi.Error(w, 404, "not found")
 		return

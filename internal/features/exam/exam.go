@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
+
 	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
 	server "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/transport/http/server"
 	core_postgres_pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool"
@@ -38,35 +40,40 @@ type Question struct {
 	Options     []Option  `json:"options"`
 }
 type Exam struct {
-	ID                  uuid.UUID  `json:"id"`
-	CourseID            uuid.UUID  `json:"course_id"`
-	Title               string     `json:"title"`
-	Description         *string    `json:"description,omitempty"`
-	PassingScorePercent int        `json:"passing_score_percent"`
-	MaxAttempts         *int       `json:"max_attempts"`
-	TimeLimitMinutes    *int       `json:"time_limit_minutes,omitempty"`
-	IsActive            bool       `json:"is_active"`
-	ShuffleQuestions    bool       `json:"shuffle_questions"`
-	ShuffleOptions      bool       `json:"shuffle_options"`
-	Questions           []Question `json:"questions,omitempty"`
-	CreatedAt           time.Time  `json:"created_at"`
-	UpdatedAt           time.Time  `json:"updated_at"`
+	SubdivisionIDs      []uuid.UUID `json:"subdivision_ids"`
+	ID                  uuid.UUID   `json:"id"`
+	CourseID            *uuid.UUID  `json:"course_id"`
+	Title               string      `json:"title"`
+	Description         *string     `json:"description,omitempty"`
+	PassingScorePercent int         `json:"passing_score_percent"`
+	MaxAttempts         *int        `json:"max_attempts"`
+	TimeLimitMinutes    *int        `json:"time_limit_minutes,omitempty"`
+	IsActive            bool        `json:"is_active"`
+	ShuffleQuestions    bool        `json:"shuffle_questions"`
+	ShuffleOptions      bool        `json:"shuffle_options"`
+	Questions           []Question  `json:"questions,omitempty"`
+	CreatedAt           time.Time   `json:"created_at"`
+	UpdatedAt           time.Time   `json:"updated_at"`
 }
 type Input struct {
-	CourseID            uuid.UUID  `json:"course_id"`
-	Title               string     `json:"title"`
-	Description         *string    `json:"description"`
-	PassingScorePercent int        `json:"passing_score_percent"`
-	MaxAttempts         *int       `json:"max_attempts"`
-	TimeLimitMinutes    *int       `json:"time_limit_minutes"`
-	ShuffleQuestions    bool       `json:"shuffle_questions"`
-	ShuffleOptions      bool       `json:"shuffle_options"`
-	Questions           []Question `json:"questions"`
+	SubdivisionIDs      []uuid.UUID `json:"subdivision_ids"`
+	CourseID            *uuid.UUID  `json:"course_id"`
+	Title               string      `json:"title"`
+	Description         *string     `json:"description"`
+	PassingScorePercent int         `json:"passing_score_percent"`
+	MaxAttempts         *int        `json:"max_attempts"`
+	TimeLimitMinutes    *int        `json:"time_limit_minutes"`
+	ShuffleQuestions    bool        `json:"shuffle_questions"`
+	ShuffleOptions      bool        `json:"shuffle_options"`
+	Questions           []Question  `json:"questions"`
 }
 
 func (v Input) Validate() error {
-	if v.CourseID == uuid.Nil {
-		return fmt.Errorf("course_id is required: %w", errInvalid)
+	if v.CourseID != nil && *v.CourseID == uuid.Nil {
+		return fmt.Errorf("invalid course_id: %w", errInvalid)
+	}
+	if !resourcescope.ValidIDs(v.SubdivisionIDs) {
+		return fmt.Errorf("invalid subdivision_ids: %w", errInvalid)
 	}
 	if n := utf8.RuneCountInString(strings.TrimSpace(v.Title)); n == 0 || n > 50 {
 		return fmt.Errorf("title must contain 1 to 50 characters: %w", errInvalid)
@@ -145,7 +152,7 @@ func principal(w http.ResponseWriter, r *http.Request) (coreauth.Principal, bool
 		writeError(w, 401, "authentication required")
 		return p, false
 	}
-	if !coreauth.CanManage(p.Role) {
+	if p.Role != "owner" && p.Role != "admin" {
 		writeError(w, 403, "insufficient permissions")
 		return p, false
 	}
@@ -193,6 +200,14 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"message": msg})
 }
 func respondDB(w http.ResponseWriter, err error) {
+	if errors.Is(err, resourcescope.ErrForbidden) {
+		writeError(w, 403, "resource outside permitted subdivisions")
+		return
+	}
+	if errors.Is(err, resourcescope.ErrInvalid) {
+		writeError(w, 400, "invalid subdivision_ids")
+		return
+	}
 	if errors.Is(err, core_postgres_pool.ErrNoRows) {
 		writeError(w, 404, "exam not found")
 		return

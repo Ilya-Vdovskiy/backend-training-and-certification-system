@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
-import { request, rows, allRows, type Row, type List } from "../api";
+import { canEditResource, request, rows, allRows, type Row } from "../api";
+import { validateForm } from "../forms";
+import ScopeField from "../components/ScopeField.vue";
 const route = useRoute(),
   router = useRouter(),
   id = typeof route.params.id === "string" ? route.params.id : "";
@@ -12,6 +14,8 @@ const loading = ref(true),
   subdivisions = ref<Row[]>([]),
   items = ref<Row[]>([]),
   active = ref(true);
+const originalScope = ref<string[]>([]);
+const editable = computed(() => !id || canEditResource(originalScope.value));
 const form = reactive<{
   title: string;
   subtitle: string;
@@ -23,7 +27,9 @@ const itemForm = reactive<{
   name: string;
   description: string;
   instructions: string;
-  contentText: string;
+  text: string;
+  steps: string[];
+  original: Row;
   position: number;
 }>({
   id: "",
@@ -31,7 +37,9 @@ const itemForm = reactive<{
   name: "",
   description: "",
   instructions: "",
-  contentText: '{\n  "text": ""\n}',
+  text: "",
+  steps: [""],
+  original: {},
   position: 1,
 });
 const itemOpen = ref(false);
@@ -50,6 +58,7 @@ async function load() {
       form.title = collection.title;
       form.subtitle = collection.subtitle || "";
       form.subdivision_ids = collection.subdivision_ids || [];
+      originalScope.value = [...form.subdivision_ids];
       active.value = collection.is_active;
     }
   } catch (cause) {
@@ -60,6 +69,8 @@ async function load() {
 }
 onMounted(load);
 async function save() {
+  if (!editable.value) return;
+  if (!validateForm("#collection-form")) return;
   saving.value = true;
   error.value = "";
   try {
@@ -89,7 +100,9 @@ function newItem() {
     name: "",
     description: "",
     instructions: "",
-    contentText: '{\n  "text": ""\n}',
+    text: "",
+    steps: [""],
+    original: {},
     position: items.value.length + 1,
   });
   itemOpen.value = true;
@@ -101,26 +114,28 @@ function editItem(item: Row) {
     name: item.name,
     description: item.description || "",
     instructions: item.instructions || "",
-    contentText: JSON.stringify(item.content, null, 2),
+    text: item.content?.text || "",
+    steps: Array.isArray(item.content?.steps)
+      ? item.content.steps.map((step: any) =>
+          typeof step === "string" ? step : step.text || "",
+        )
+      : [""],
+    original:
+      item.content && typeof item.content === "object"
+        ? { ...item.content }
+        : {},
     position: item.position,
   });
   itemOpen.value = true;
 }
 async function saveItem() {
-  let content: unknown;
-  try {
-    content = JSON.parse(itemForm.contentText);
-    if (!content || typeof content !== "object" || !Object.keys(content).length)
-      throw new Error(
-        "Содержимое должно быть непустым JSON-объектом или массивом.",
-      );
-  } catch (cause) {
-    error.value =
-      cause instanceof SyntaxError
-        ? "Ошибка синтаксиса JSON в содержимом."
-        : (cause as Error).message;
-    return;
-  }
+  if (!editable.value) return;
+  if (!validateForm("#knowledge-item-form")) return;
+  const content = {
+    ...itemForm.original,
+    text: itemForm.text.trim(),
+    steps: itemForm.steps.map((step) => step.trim()).filter(Boolean),
+  };
   saving.value = true;
   error.value = "";
   try {
@@ -148,6 +163,7 @@ async function saveItem() {
   }
 }
 async function deleteItem(item: Row) {
+  if (!editable.value) return;
   if (!confirm(`Удалить «${item.name}»?`)) return;
   try {
     await request(`/admin/collections/${id}/items/${item.id}`, {
@@ -171,9 +187,11 @@ async function deleteItem(item: Row) {
       <p>Доступные команде инструкции и стандарты</p>
     </div>
     <button
+      v-if="editable"
       class="button primary"
       :disabled="saving || loading || !active"
       @click="save"
+      type="button"
     >
       {{ saving ? "Сохраняем…" : "Сохранить" }}
     </button>
@@ -183,8 +201,11 @@ async function deleteItem(item: Row) {
     {{ success }}
   </div>
   <div v-if="loading" class="loading">Загружаем коллекцию…</div>
-  <template v-else
-    ><section class="panel">
+  <form v-else id="collection-form" @submit.prevent="save">
+    <div v-if="!editable" class="notice-box" role="status">
+      Общий материал · только просмотр. Изменения доступны руководителю.
+    </div>
+    <section class="panel">
       <h2>Коллекция</h2>
       <div class="field-grid">
         <div class="field">
@@ -192,6 +213,8 @@ async function deleteItem(item: Row) {
           ><input
             id="collection-title"
             v-model="form.title"
+            :disabled="!editable"
+            required
             class="input"
             maxlength="50"
           />
@@ -201,29 +224,17 @@ async function deleteItem(item: Row) {
           ><input
             id="collection-subtitle"
             v-model="form.subtitle"
+            :disabled="!editable"
             class="input"
             maxlength="50"
           />
         </div>
         <div class="field span-2">
-          <span>Подразделения</span>
-          <div class="checkbox-list">
-            <label
-              v-for="sub in subdivisions"
-              :key="sub.id"
-              class="inline-check"
-              ><input
-                v-model="form.subdivision_ids"
-                type="checkbox"
-                :value="sub.id"
-              />{{ sub.name }}</label
-            ><span v-if="!subdivisions.length" class="muted"
-              >Подразделений пока нет.</span
-            >
-          </div>
-          <small class="muted"
-            >Выберите подразделения, которым назначена коллекция.</small
-          >
+          <ScopeField
+            v-model="form.subdivision_ids"
+            :readonly="!editable"
+            label="Доступ к коллекции"
+          />
         </div>
       </div>
     </section>
@@ -232,7 +243,12 @@ async function deleteItem(item: Row) {
         <h2>
           Материалы <span class="muted numeric">{{ items.length }}</span>
         </h2>
-        <button v-if="active" class="button" @click="newItem">
+        <button
+          v-if="active && editable"
+          type="button"
+          class="button"
+          @click="newItem"
+        >
           Добавить материал
         </button>
       </div>
@@ -260,18 +276,24 @@ async function deleteItem(item: Row) {
                   item.type === "service"
                     ? "Сервис"
                     : item.type === "recipe"
-                      ? "Инструкция / рецепт"
+                      ? "Инструкция"
                       : "Информация"
                 }}
               </td>
               <td>{{ item.position }}</td>
               <td class="align-right">
                 <div class="page-actions" style="justify-content: flex-end">
-                  <button class="link small" @click="editItem(item)">
-                    Изменить</button
+                  <button
+                    type="button"
+                    class="link small"
+                    @click="editItem(item)"
+                  >
+                    {{ editable ? "Изменить" : "Открыть" }}</button
                   ><button
                     class="link small"
                     style="color: var(--negative)"
+                    type="button"
+                    v-if="editable"
                     @click="deleteItem(item)"
                   >
                     Удалить
@@ -282,8 +304,8 @@ async function deleteItem(item: Row) {
           </tbody>
         </table>
       </div></template
-    ></template
-  >
+    >
+  </form>
   <div v-if="itemOpen" class="side-panel" @click.self="itemOpen = false">
     <section
       class="side-panel-content"
@@ -293,7 +315,15 @@ async function deleteItem(item: Row) {
     >
       <div class="side-panel-head">
         <div>
-          <h1>{{ itemForm.id ? "Изменить материал" : "Новый материал" }}</h1>
+          <h1>
+            {{
+              !editable
+                ? "Материал справочника"
+                : itemForm.id
+                  ? "Изменить материал"
+                  : "Новый материал"
+            }}
+          </h1>
           <p class="muted">Инструкция для команды</p>
         </div>
         <button
@@ -305,58 +335,92 @@ async function deleteItem(item: Row) {
         </button>
       </div>
       <div v-if="error" class="error-box" role="alert">{{ error }}</div>
-      <form @submit.prevent="saveItem">
-        <div class="field-grid">
-          <div class="field">
-            <label
-              >Название<input v-model="itemForm.name" class="input" required
-            /></label>
-          </div>
-          <div class="field">
-            <label
-              >Тип<select v-model="itemForm.type">
-                <option value="service">Сервис</option>
-                <option value="recipe">Инструкция / рецепт</option>
-                <option value="information">Информация</option>
-              </select></label
-            >
-          </div>
-          <div class="field span-2">
-            <label
-              >Описание<input v-model="itemForm.description" class="input"
-            /></label>
-          </div>
-          <div class="field span-2">
-            <label
-              >Указания<textarea v-model="itemForm.instructions"></textarea>
-            </label>
-          </div>
-          <div class="field span-2">
-            <label
-              >Содержимое (JSON)<textarea
-                v-model="itemForm.contentText"
-                class="mono"
-                rows="7"
-                spellcheck="false"
-              ></textarea></label
-            ><small class="muted"
-              >Например: {"steps":["Открыть площадку","Проверить
-              оборудование"]}</small
-            >
-          </div>
-          <div class="field">
-            <label
-              >Позиция<input
-                v-model.number="itemForm.position"
-                class="input"
-                type="number"
-                min="1"
+      <form id="knowledge-item-form" @submit.prevent="saveItem">
+        <fieldset class="editor-fieldset" :disabled="!editable">
+          <div class="field-grid">
+            <div class="field">
+              <label
+                >Название<input v-model="itemForm.name" class="input" required
+              /></label>
+            </div>
+            <div class="field">
+              <label
+                >Тип<select v-model="itemForm.type">
+                  <option value="service">Сервис</option>
+                  <option v-if="itemForm.type === 'recipe'" value="recipe">
+                    Инструкция
+                  </option>
+                  <option value="information">Информация</option>
+                </select></label
+              >
+            </div>
+            <div class="field span-2">
+              <label
+                >Описание<input v-model="itemForm.description" class="input"
+              /></label>
+            </div>
+            <div class="field span-2">
+              <label
+                >Указания<textarea v-model="itemForm.instructions"></textarea>
+              </label>
+            </div>
+            <div class="field span-2">
+              <label for="material-text">Текст материала</label
+              ><textarea
+                id="material-text"
+                v-model="itemForm.text"
+                class="content-text"
+                rows="8"
                 required
-            /></label>
+                placeholder="Текст с абзацами и переносами строк"
+              ></textarea>
+            </div>
+            <div class="field span-2">
+              <span>Шаги / пункты</span>
+              <div
+                v-for="(_, index) in itemForm.steps"
+                :key="index"
+                class="content-list-row"
+              >
+                <span class="muted">{{ index + 1 }}.</span
+                ><input
+                  v-model="itemForm.steps[index]"
+                  class="input"
+                  :aria-label="`Шаг ${index + 1}`"
+                /><button
+                  class="icon-button"
+                  type="button"
+                  aria-label="Удалить шаг"
+                  v-if="editable"
+                  @click="itemForm.steps.splice(index, 1)"
+                >
+                  ×
+                </button>
+              </div>
+              <button
+                class="button small"
+                type="button"
+                style="align-self: flex-start"
+                v-if="editable"
+                @click="itemForm.steps.push('')"
+              >
+                Добавить шаг
+              </button>
+            </div>
+            <div class="field">
+              <label
+                >Позиция<input
+                  v-model.number="itemForm.position"
+                  class="input"
+                  type="number"
+                  min="1"
+                  required
+              /></label>
+            </div>
           </div>
-        </div>
+        </fieldset>
         <div class="form-actions">
-          <button class="button primary" :disabled="saving">
+          <button v-if="editable" class="button primary" :disabled="saving">
             Сохранить материал</button
           ><button type="button" class="button" @click="itemOpen = false">
             Отмена

@@ -43,7 +43,7 @@ func Error(w http.ResponseWriter, code int, message string) {
 
 func Principal(r *http.Request) (core_auth.Principal, bool) {
 	p, ok := core_auth.FromContext(r.Context())
-	if !ok || p.UserID == uuid.Nil || p.OrganizationID == uuid.Nil || !core_auth.CanManage(p.Role) {
+	if !ok || p.UserID == uuid.Nil || p.OrganizationID == uuid.Nil || (p.Role != "owner" && p.Role != "admin") {
 		return core_auth.Principal{}, false
 	}
 	return p, true

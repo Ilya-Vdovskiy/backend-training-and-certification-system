@@ -32,7 +32,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	items, err := h.listRows(ctx, p.OrganizationID, limit, offset)
+	items, err := h.listRows(ctx, p, limit, offset)
 	if err != nil {
 		respondDB(w, err)
 		return
@@ -50,7 +50,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	item, err := h.load(ctx, p.OrganizationID, id)
+	item, err := h.load(ctx, p, id)
 	if err != nil {
 		respondDB(w, err)
 		return
@@ -68,7 +68,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	item, err := h.save(ctx, p.OrganizationID, p.UserID, input, true)
+	item, err := h.save(ctx, p, p.UserID, input, true)
 	if err != nil {
 		respondDB(w, err)
 		return
@@ -90,7 +90,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	item, err := h.save(ctx, p.OrganizationID, id, input, false)
+	item, err := h.save(ctx, p, id, input, false)
 	if err != nil {
 		respondDB(w, err)
 		return
@@ -110,7 +110,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request, status string) 
 	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	item, err := h.changeStatus(ctx, p.OrganizationID, id, status)
+	item, err := h.changeStatus(ctx, p, id, status)
 	if err != nil {
 		if errors.Is(err, errInvalid) {
 			writeError(w, 400, err.Error())

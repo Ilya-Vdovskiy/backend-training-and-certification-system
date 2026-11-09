@@ -12,14 +12,14 @@ import (
 )
 
 type ExamResult struct {
-	AttemptID    uuid.UUID `json:"attempt_id"`
-	ExamID       uuid.UUID `json:"exam_id"`
-	ExamTitle    string    `json:"exam_title"`
-	CourseID     uuid.UUID `json:"course_id"`
-	CourseTitle  string    `json:"course_title"`
-	Status       string    `json:"status"`
-	ScorePercent *int      `json:"score_percent"`
-	FinishedAt   time.Time `json:"finished_at"`
+	AttemptID    uuid.UUID  `json:"attempt_id"`
+	ExamID       uuid.UUID  `json:"exam_id"`
+	ExamTitle    string     `json:"exam_title"`
+	CourseID     *uuid.UUID `json:"course_id"`
+	CourseTitle  *string    `json:"course_title"`
+	Status       string     `json:"status"`
+	ScorePercent *int       `json:"score_percent"`
+	FinishedAt   time.Time  `json:"finished_at"`
 }
 
 type CourseProgress struct {
@@ -59,7 +59,7 @@ func (h *Handler) Progress(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
 	var existing uuid.UUID
-	err = h.pool.QueryRow(ctx, `SELECT id FROM lmsapp.users WHERE id=$1 AND organization_id=$2 AND archived_at IS NULL`, id, p.OrganizationID).Scan(&existing)
+	err = h.pool.QueryRow(ctx, `SELECT id FROM lmsapp.users WHERE id=$1 AND organization_id=$2 AND archived_at IS NULL AND role<>'super_admin' AND ($3::uuid[] IS NULL OR subdivision_id=ANY($3::uuid[]) AND role IN ('employee','admin'))`, id, p.OrganizationID, p.ScopeIDs()).Scan(&existing)
 	if errors.Is(err, core_postgres_pool.ErrNoRows) {
 		adminapi.Error(w, http.StatusNotFound, "user not found")
 		return
@@ -106,7 +106,7 @@ func (h *Handler) Progress(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if attemptID != nil && examID != nil && examTitle != nil && examStatus != nil && finishedAt != nil {
-			course.LatestExamResult = &ExamResult{AttemptID: *attemptID, ExamID: *examID, ExamTitle: *examTitle, CourseID: course.CourseID, CourseTitle: course.Title, Status: *examStatus, ScorePercent: score, FinishedAt: *finishedAt}
+			course.LatestExamResult = &ExamResult{AttemptID: *attemptID, ExamID: *examID, ExamTitle: *examTitle, CourseID: &course.CourseID, CourseTitle: &course.Title, Status: *examStatus, ScorePercent: score, FinishedAt: *finishedAt}
 		}
 		response.Courses = append(response.Courses, course)
 	}
@@ -119,7 +119,7 @@ func (h *Handler) Progress(w http.ResponseWriter, r *http.Request) {
 	rows, err = h.pool.Query(ctx, `SELECT a.id,a.exam_id,e.title,a.course_id,c.title,a.status::text,a.score_percent,a.finished_at
 		FROM lmsapp.exam_attempts a
 		JOIN lmsapp.exams e ON e.id=a.exam_id AND e.organization_id=$1
-		JOIN lmsapp.courses c ON c.id=a.course_id AND c.organization_id=$1
+		LEFT JOIN lmsapp.courses c ON c.id=a.course_id AND c.organization_id=$1
 		WHERE a.organization_id=$1 AND a.user_id=$2 AND a.status IN ('passed','failed')
 		ORDER BY a.finished_at DESC,a.id DESC LIMIT 10`, p.OrganizationID, id)
 	if err != nil {

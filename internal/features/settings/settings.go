@@ -122,7 +122,7 @@ func (h *Handler) Patch(w http.ResponseWriter, r *http.Request) {
 		adminapi.Error(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if p.Role != "admin" && p.Role != "super_admin" {
+	if p.Role != "owner" {
 		adminapi.Error(w, http.StatusForbidden, "forbidden")
 		return
 	}

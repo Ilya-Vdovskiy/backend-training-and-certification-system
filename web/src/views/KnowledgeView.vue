@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
-import { request, rows, type Row, type List } from "../api";
+import { canEditResource, request, rows, type Row, type List } from "../api";
 const items = ref<Row[]>([]),
   loading = ref(true),
   error = ref(""),
@@ -71,7 +71,12 @@ function changePage(direction: number) {
               item.title
             }}</RouterLink>
             <div class="row-subtitle">
-              {{ item.subtitle || "Без подзаголовка" }}
+              {{ item.subtitle || "Без подзаголовка"
+              }}<span
+                v-if="!canEditResource(item.subdivision_ids)"
+                class="readonly-caption"
+                >Общий материал · только просмотр</span
+              >
             </div>
           </td>
           <td>{{ item.subdivision_ids?.length || 0 }}</td>
@@ -87,7 +92,7 @@ function changePage(direction: number) {
               <RouterLink :to="`/knowledge/${item.id}`" class="link small"
                 >Открыть</RouterLink
               ><button
-                v-if="item.is_active"
+                v-if="canEditResource(item.subdivision_ids) && item.is_active"
                 class="link small"
                 style="color: var(--negative)"
                 @click="archive(item)"

@@ -1,51 +1,45 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
-import { request, allRows, rows, type Row, type List } from "../api";
+import { canEditResource, request, type Row } from "../api";
+import { validateForm } from "../forms";
+import { newContentBlock, blockContent, type ContentBlock } from "../content";
+import ContentEditor from "../components/ContentEditor.vue";
+import ScopeField from "../components/ScopeField.vue";
 const route = useRoute(),
-  router = useRouter();
-const id = typeof route.params.id === "string" ? route.params.id : "";
-const loading = ref(!!id),
+  router = useRouter(),
+  id = typeof route.params.id === "string" ? route.params.id : "";
+const loading = ref(true),
   saving = ref(false),
+  uploads = ref(0),
   error = ref(""),
   success = ref(""),
-  status = ref("draft"),
-  media = ref<Row[]>([]);
-type Block = { type: string; contentText: string; media_asset_id: string };
-type Module = { title: string; description: string; blocks: Block[] };
+  status = ref("draft");
+const originalScope = ref<string[]>([]);
+const editable = computed(() => !id || canEditResource(originalScope.value));
+const readOnly = computed(() => !editable.value || status.value === "archived");
+type Module = { title: string; description: string; blocks: ContentBlock[] };
 const form = reactive<{
   title: string;
   description: string;
   category: string;
   duration: number | null;
+  subdivision_ids: string[];
   modules: Module[];
 }>({
   title: "",
   description: "",
   category: "mandatory",
   duration: null,
+  subdivision_ids: [],
   modules: [],
 });
-const types = [
-  ["text", "Текст"],
-  ["list", "Список"],
-  ["checklist", "Чеклист"],
-  ["quote", "Цитата"],
-  ["warning", "Важно"],
-  ["recipe", "Инструкция / рецепт"],
-  ["video", "Видео"],
-  ["image", "Изображение"],
-  ["file", "Файл"],
-];
-function newBlock(): Block {
-  return {
-    type: "text",
-    contentText: '{\n  "text": ""\n}',
-    media_asset_id: "",
-  };
-}
 function addModule() {
-  form.modules.push({ title: "", description: "", blocks: [newBlock()] });
+  form.modules.push({
+    title: "",
+    description: "",
+    blocks: [newContentBlock()],
+  });
 }
 function removeModule(index: number) {
   if (confirm("Удалить модуль из курса?")) form.modules.splice(index, 1);
@@ -54,24 +48,18 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const [course, mediaData] = await Promise.all([
-      id ? request<Row>(`/admin/courses/${id}`) : Promise.resolve(null),
-      allRows("/admin/media"),
-    ]);
-    media.value = rows(mediaData);
-    if (course) {
+    if (id) {
+      const course = await request<Row>(`/admin/courses/${id}`);
       form.title = course.title;
       form.description = course.description || "";
       form.category = course.category;
       form.duration = course.duration ?? null;
-      form.modules = (course.modules || []).map((m: Row) => ({
-        title: m.title,
-        description: m.description || "",
-        blocks: (m.blocks || []).map((b: Row) => ({
-          type: b.type,
-          contentText: JSON.stringify(b.content, null, 2),
-          media_asset_id: b.media_asset_id || "",
-        })),
+      form.subdivision_ids = course.subdivision_ids || [];
+      originalScope.value = [...form.subdivision_ids];
+      form.modules = (course.modules || []).map((module: Row) => ({
+        title: module.title,
+        description: module.description || "",
+        blocks: (module.blocks || []).map(newContentBlock),
       }));
       status.value = course.status;
     }
@@ -83,42 +71,20 @@ async function load() {
 }
 onMounted(load);
 async function save() {
+  if (!editable.value || saving.value || loading.value || uploads.value)
+    return false;
   error.value = "";
   success.value = "";
-  let modules: Row[];
-  try {
-    modules = form.modules.map((module, i) => ({
-      title: module.title.trim(),
-      description: module.description.trim() || null,
-      position: i + 1,
-      blocks: module.blocks.map((block, j) => {
-        const content = JSON.parse(block.contentText);
-        if (
-          !content ||
-          Array.isArray(content) ||
-          typeof content !== "object" ||
-          !Object.keys(content).length
-        )
-          throw new Error(
-            `Блок ${j + 1} в модуле ${i + 1}: содержимое должно быть непустым JSON-объектом.`,
-          );
-        return {
-          type: block.type,
-          position: j + 1,
-          content,
-          ...(block.media_asset_id
-            ? { media_asset_id: block.media_asset_id }
-            : {}),
-        };
-      }),
-    }));
-  } catch (cause) {
-    error.value =
-      cause instanceof SyntaxError
-        ? "Проверьте JSON в блоках: есть ошибка синтаксиса."
-        : (cause as Error).message;
-    return;
-  }
+  if (!validateForm("#course-form")) return false;
+  for (const module of form.modules)
+    for (const block of module.blocks)
+      if (
+        ["image", "video", "file"].includes(block.type) &&
+        !block.media_asset_id
+      ) {
+        error.value = "Загрузите файл в каждом медиаблоке.";
+        return false;
+      }
   saving.value = true;
   try {
     const result = await request<Row>(`/admin/courses${id ? `/${id}` : ""}`, {
@@ -128,7 +94,20 @@ async function save() {
         description: form.description.trim() || null,
         category: form.category,
         duration: form.duration ? Number(form.duration) : null,
-        modules,
+        subdivision_ids: form.subdivision_ids,
+        modules: form.modules.map((module, index) => ({
+          title: module.title.trim(),
+          description: module.description.trim() || null,
+          position: index + 1,
+          blocks: module.blocks.map((block, bi) => ({
+            type: block.type,
+            position: bi + 1,
+            content: blockContent(block),
+            media_asset_id: ["image", "video", "file"].includes(block.type)
+              ? block.media_asset_id
+              : null,
+          })),
+        })),
       },
     });
     if (!id) await router.replace(`/courses/${result.id}`);
@@ -136,20 +115,26 @@ async function save() {
       success.value = "Курс сохранён.";
       await load();
     }
+    return true;
   } catch (cause) {
     error.value = (cause as Error).message;
+    return false;
   } finally {
     saving.value = false;
   }
 }
 async function publish() {
-  if (!id) return;
+  if (!id || !(await save())) return;
+  error.value = "";
+  saving.value = true;
   try {
     await request(`/admin/courses/${id}/publish`, { method: "POST" });
     status.value = "published";
     success.value = "Курс опубликован.";
   } catch (cause) {
     error.value = (cause as Error).message;
+  } finally {
+    saving.value = false;
   }
 }
 </script>
@@ -166,7 +151,7 @@ async function publish() {
         {{
           id
             ? "Модули и содержание курса"
-            : "Сначала сохраните черновик, затем опубликуйте его"
+            : "Сохраните черновик, затем опубликуйте курс"
         }}
       </p>
     </div>
@@ -182,11 +167,17 @@ async function publish() {
               ? "Архив"
               : "Черновик"
         }}</span
-      ><button v-if="id && status === 'draft'" class="button" @click="publish">
+      ><button
+        v-if="editable && id && status === 'draft'"
+        class="button"
+        :disabled="saving || loading || !!uploads"
+        @click="publish"
+      >
         Опубликовать</button
       ><button
+        v-if="editable"
         class="button primary"
-        :disabled="saving || loading || status === 'archived'"
+        :disabled="saving || loading || !!uploads || status === 'archived'"
         @click="save"
       >
         {{ saving ? "Сохраняем…" : "Сохранить" }}
@@ -198,148 +189,154 @@ async function publish() {
     {{ success }}
   </div>
   <div v-if="loading" class="loading">Загружаем курс…</div>
-  <template v-else
-    ><section class="panel">
-      <h2>Основное</h2>
-      <div class="field-grid">
-        <div class="field span-2">
-          <label for="course-title">Название</label
-          ><input
-            id="course-title"
-            v-model="form.title"
-            class="input"
-            maxlength="100"
-            required
-          />
-        </div>
-        <div class="field span-2">
-          <label for="course-description">Описание</label
-          ><textarea
-            id="course-description"
-            v-model="form.description"
-          ></textarea>
-        </div>
-        <div class="field">
-          <label for="course-category">Категория</label
-          ><select id="course-category" v-model="form.category">
-            <option value="mandatory">Обязательный</option>
-            <option value="urgent">Срочный</option>
-            <option value="additional">Дополнительный</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="course-duration">Длительность, мин</label
-          ><input
-            id="course-duration"
-            v-model.number="form.duration"
-            class="input"
-            type="number"
-            min="1"
-            placeholder="Не указана"
-          />
-        </div>
-      </div>
-    </section>
-    <div class="section-heading" style="margin-top: 27px">
-      <h2>
-        Модули <span class="muted numeric">{{ form.modules.length }}</span>
-      </h2>
-      <button class="button" @click="addModule">Добавить модуль</button>
+  <form v-else id="course-form" @submit.prevent="save">
+    <div v-if="!editable" class="notice-box" role="status">
+      Общий материал · только просмотр. Изменения доступны руководителю.
     </div>
-    <div v-if="!form.modules.length" class="empty">
-      Добавьте модуль и хотя бы один блок, чтобы курс можно было опубликовать.
-    </div>
-    <section
-      v-for="(module, mi) in form.modules"
-      :key="mi"
-      class="editor-section"
-    >
-      <div class="editor-section-head">
-        <h2>Модуль {{ mi + 1 }}</h2>
+    <div class="editor-fieldset">
+      <section class="panel">
+        <h2>Основное</h2>
+        <div class="field-grid">
+          <div class="field span-2">
+            <label for="course-title">Название</label
+            ><input
+              id="course-title"
+              v-model="form.title"
+              :disabled="readOnly"
+              class="input"
+              required
+              maxlength="100"
+            />
+          </div>
+          <div class="field span-2">
+            <label for="course-description">Описание</label
+            ><textarea
+              id="course-description"
+              v-model="form.description"
+              :disabled="readOnly"
+              rows="4"
+            ></textarea>
+          </div>
+          <div class="field">
+            <label for="course-category">Категория</label
+            ><select
+              id="course-category"
+              v-model="form.category"
+              :disabled="readOnly"
+              required
+            >
+              <option value="mandatory">Обязательный</option>
+              <option value="urgent">Срочный</option>
+              <option value="additional">Дополнительный</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="course-duration">Длительность, мин</label
+            ><input
+              id="course-duration"
+              v-model.number="form.duration"
+              :disabled="readOnly"
+              class="input"
+              type="number"
+              min="1"
+              placeholder="Не указана"
+            />
+          </div>
+          <div class="field span-2">
+            <ScopeField
+              v-model="form.subdivision_ids"
+              :readonly="readOnly"
+              label="Доступ к курсу"
+            />
+          </div>
+        </div>
+      </section>
+      <div class="section-heading" style="margin-top: 27px">
+        <h2>
+          Модули <span class="muted numeric">{{ form.modules.length }}</span>
+        </h2>
         <button
-          class="text-button"
-          style="color: var(--negative)"
-          @click="removeModule(mi)"
+          v-if="!readOnly"
+          class="button"
+          type="button"
+          @click="addModule"
         >
-          Удалить модуль
+          Добавить модуль
         </button>
       </div>
-      <div class="field-grid">
-        <div class="field">
-          <label :for="`module-${mi}-title`">Название</label
-          ><input
-            :id="`module-${mi}-title`"
-            v-model="module.title"
-            class="input"
-            maxlength="50"
-          />
-        </div>
-        <div class="field">
-          <label :for="`module-${mi}-desc`">Описание</label
-          ><input
-            :id="`module-${mi}-desc`"
-            v-model="module.description"
-            class="input"
-          />
-        </div>
+      <div v-if="!form.modules.length" class="empty">
+        Добавьте модуль и хотя бы один блок, чтобы курс можно было опубликовать.
       </div>
-      <div class="section-heading" style="margin-top: 20px">
-        <h3>Блоки</h3>
-        <button class="button small" @click="module.blocks.push(newBlock())">
-          Добавить блок
-        </button>
-      </div>
-      <div v-for="(block, bi) in module.blocks" :key="bi" class="nested-card">
+      <section
+        v-for="(module, mi) in form.modules"
+        :key="mi"
+        class="editor-section"
+      >
         <div class="editor-section-head">
-          <strong>Блок {{ bi + 1 }}</strong
-          ><button
-            class="text-button"
-            style="color: var(--negative)"
-            @click="module.blocks.splice(bi, 1)"
+          <h2>Модуль {{ mi + 1 }}</h2>
+          <button
+            class="text-button danger-text"
+            type="button"
+            v-if="!readOnly"
+            @click="removeModule(mi)"
           >
-            Удалить
+            Удалить модуль
           </button>
         </div>
         <div class="field-grid">
           <div class="field">
-            <label :for="`block-${mi}-${bi}-type`">Тип</label
-            ><select :id="`block-${mi}-${bi}-type`" v-model="block.type">
-              <option v-for="type in types" :key="type[0]" :value="type[0]">
-                {{ type[1] }}
-              </option>
-            </select>
+            <label :for="`module-${mi}-title`">Название модуля</label
+            ><input
+              :id="`module-${mi}-title`"
+              v-model="module.title"
+              :disabled="readOnly"
+              class="input"
+              required
+              maxlength="50"
+            />
           </div>
-          <div
-            v-if="['video', 'image', 'file'].includes(block.type)"
-            class="field"
-          >
-            <label :for="`block-${mi}-${bi}-media`">Медиафайл</label
-            ><select
-              :id="`block-${mi}-${bi}-media`"
-              v-model="block.media_asset_id"
-            >
-              <option value="">Выберите файл</option>
-              <option v-for="asset in media" :key="asset.id" :value="asset.id">
-                {{ asset.title }}
-              </option>
-            </select>
-          </div>
-          <div class="field span-2">
-            <label :for="`block-${mi}-${bi}-content`">Содержимое (JSON)</label
-            ><textarea
-              :id="`block-${mi}-${bi}-content`"
-              v-model="block.contentText"
-              class="mono"
-              rows="5"
-              spellcheck="false"
-            ></textarea
-            ><span class="muted small"
-              >Например: {"text":"Правила работы"}. Поля отображаются как текст
-              в панели сотрудника.</span
-            >
+          <div class="field">
+            <label :for="`module-${mi}-description`">Описание</label
+            ><input
+              :id="`module-${mi}-description`"
+              v-model="module.description"
+              :disabled="readOnly"
+              class="input"
+            />
           </div>
         </div>
-      </div>
-    </section></template
-  >
+        <div class="section-heading" style="margin-top: 20px">
+          <h3>Блоки</h3>
+          <button
+            class="button small"
+            type="button"
+            v-if="!readOnly"
+            @click="module.blocks.push(newContentBlock())"
+          >
+            Добавить блок
+          </button>
+        </div>
+        <div v-for="(block, bi) in module.blocks" :key="bi" class="nested-card">
+          <div class="editor-section-head">
+            <strong>Блок {{ bi + 1 }}</strong
+            ><button
+              class="text-button danger-text"
+              type="button"
+              v-if="!readOnly"
+              @click="module.blocks.splice(bi, 1)"
+            >
+              Удалить
+            </button>
+          </div>
+          <ContentEditor
+            :block="block"
+            :readonly="readOnly"
+            :id="`block-${mi}-${bi}`"
+            :subdivision-ids="form.subdivision_ids"
+            @busy="uploads += $event ? 1 : -1"
+          />
+        </div>
+      </section>
+    </div>
+  </form>
 </template>

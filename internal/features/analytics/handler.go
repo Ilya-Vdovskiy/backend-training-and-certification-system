@@ -56,7 +56,9 @@ type ReportRow struct {
 	UserID           string     `json:"user_id"`
 	EmployeeName     string     `json:"employee_name"`
 	SubdivisionID    string     `json:"subdivision_id"`
-	CourseID         string     `json:"course_id"`
+	CourseID         *string    `json:"course_id"`
+	ExamID           *string    `json:"exam_id"`
+	ContentType      string     `json:"content_type"`
 	CourseTitle      string     `json:"course_title"`
 	AssignedAt       time.Time  `json:"assigned_at"`
 	DueAt            *time.Time `json:"due_at"`
@@ -68,56 +70,9 @@ type ReportRow struct {
 	ExamFinishedAt   *time.Time `json:"exam_finished_at"`
 }
 
-const effectiveAssignments = `
-	WITH targeted AS (
-		SELECT a.course_id, u.id AS user_id, a.assigned_at, a.due_at
-		FROM lmsapp.course_assignments a
-		JOIN lmsapp.users u ON u.id = a.user_id AND u.organization_id = a.organization_id
-		WHERE a.organization_id = $1::uuid AND a.status <> 'cancelled'
-			AND u.role = 'employee' AND u.status <> 'archived'
-		UNION ALL
-		SELECT a.course_id, u.id, a.assigned_at, a.due_at
-		FROM lmsapp.course_assignments a
-		JOIN lmsapp.users u ON u.subdivision_id = a.subdivision_id AND u.organization_id = a.organization_id
-		WHERE a.organization_id = $1::uuid AND a.status <> 'cancelled'
-			AND a.subdivision_id IS NOT NULL AND u.role = 'employee' AND u.status <> 'archived'
-		UNION ALL
-		SELECT a.course_id, u.id, a.assigned_at, a.due_at
-		FROM lmsapp.course_assignments a
-		JOIN lmsapp.users u ON u.organization_id = a.organization_id
-		WHERE a.organization_id = $1::uuid AND a.status <> 'cancelled'
-			AND a.user_id IS NULL AND a.subdivision_id IS NULL
-			AND u.role = 'employee' AND u.status <> 'archived'
-	), effective AS (
-		SELECT course_id, user_id, min(assigned_at) AS assigned_at, min(due_at) AS due_at
-		FROM targeted GROUP BY course_id, user_id
-	)`
-
-const summaryQuery = effectiveAssignments + `
-	SELECT
-		(SELECT count(*) FROM lmsapp.users WHERE organization_id = $1::uuid AND role = 'employee' AND status <> 'archived')::int,
-		(SELECT count(*) FROM lmsapp.courses WHERE organization_id = $1::uuid AND status = 'published')::int,
-		(SELECT count(*) FROM lmsapp.exams WHERE organization_id = $1::uuid AND is_active)::int,
-		(SELECT count(*) FROM lmsapp.course_assignments WHERE organization_id = $1::uuid AND status <> 'cancelled')::int,
-		(SELECT count(DISTINCT user_id) FROM effective)::int,
-		(SELECT count(*) FROM effective)::int,
-		(SELECT count(*) FROM effective e JOIN lmsapp.user_course_progress p
-			ON p.user_id = e.user_id AND p.course_id = e.course_id
-			AND p.module_id IS NULL AND p.lesson_block_id IS NULL AND p.status = 'completed')::int,
-		(SELECT count(*) FROM effective e LEFT JOIN lmsapp.user_course_progress p
-			ON p.user_id = e.user_id AND p.course_id = e.course_id
-			AND p.module_id IS NULL AND p.lesson_block_id IS NULL
-			WHERE e.due_at < now() AND coalesce(p.status::text, '') <> 'completed')::int,
-		(SELECT coalesce(round(avg(coalesce(p.progress_percent, 0))), 0) FROM effective e
-			LEFT JOIN lmsapp.user_course_progress p ON p.user_id = e.user_id AND p.course_id = e.course_id
-			AND p.module_id IS NULL AND p.lesson_block_id IS NULL)::int,
-		(SELECT coalesce(round(100.0 * count(*) FILTER (WHERE status = 'passed') /
-			nullif(count(*) FILTER (WHERE status IN ('passed', 'failed')), 0)), 0)
-			FROM lmsapp.exam_attempts WHERE organization_id = $1::uuid)::int`
-
-func (h *Handler) summary(ctx context.Context, organizationID string) (Summary, error) {
+func (h *Handler) summary(ctx context.Context, p core_auth.Principal) (Summary, error) {
 	var s Summary
-	err := h.pool.QueryRow(ctx, summaryQuery, organizationID).Scan(
+	err := h.pool.QueryRow(ctx, summaryQuery, p.OrganizationID, p.ScopeIDs()).Scan(
 		&s.Employees, &s.PublishedCourses, &s.ActiveExams, &s.ActiveAssignments,
 		&s.AssignedEmployees, &s.AssignedTrainings, &s.CompletedTrainings,
 		&s.OverdueTrainings, &s.AverageProgress, &s.ExamPassRate,
@@ -132,31 +87,13 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	s, err := h.summary(ctx, p.OrganizationID.String())
+	s, err := h.summary(ctx, p)
 	if err != nil {
 		internalError(w, "dashboard summary", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, s)
 }
-
-const activityQuery = `
-	SELECT day::date::text,
-		count(*) FILTER (WHERE kind = 'course')::int,
-		count(*) FILTER (WHERE kind = 'passed')::int,
-		count(*) FILTER (WHERE kind = 'failed')::int
-	FROM (
-		SELECT completed_at::date AS day, 'course' AS kind
-		FROM lmsapp.user_course_progress
-		WHERE organization_id = $1::uuid AND module_id IS NULL AND lesson_block_id IS NULL
-			AND status = 'completed' AND completed_at >= now() - interval '30 days'
-		UNION ALL
-		SELECT finished_at::date, status::text
-		FROM lmsapp.exam_attempts
-		WHERE organization_id = $1::uuid AND status IN ('passed', 'failed')
-			AND finished_at >= now() - interval '30 days'
-	) activity
-	GROUP BY day ORDER BY day`
 
 func (h *Handler) Analytics(w http.ResponseWriter, r *http.Request) {
 	p, ok := principal(w, r)
@@ -165,12 +102,12 @@ func (h *Handler) Analytics(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	s, err := h.summary(ctx, p.OrganizationID.String())
+	s, err := h.summary(ctx, p)
 	if err != nil {
 		internalError(w, "analytics summary", err)
 		return
 	}
-	rows, err := h.pool.Query(ctx, activityQuery, p.OrganizationID.String())
+	rows, err := h.pool.Query(ctx, activityQuery, p.OrganizationID, p.ScopeIDs())
 	if err != nil {
 		internalError(w, "analytics activity", err)
 		return
@@ -192,34 +129,6 @@ func (h *Handler) Analytics(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"summary": s, "daily_activity": activity})
 }
 
-const reportSelect = effectiveAssignments + `
-	SELECT u.id::text, concat_ws(' ', u.last_name, u.first_name, u.middle_name),
-		u.subdivision_id::text, c.id::text, c.title, e.assigned_at, e.due_at,
-		coalesce(p.status::text, 'not_started'), coalesce(p.progress_percent, 0), p.completed_at,
-		attempt.status::text, attempt.score_percent, attempt.finished_at
-	FROM effective e
-	JOIN lmsapp.users u ON u.id = e.user_id AND u.organization_id = $1::uuid
-	JOIN lmsapp.courses c ON c.id = e.course_id AND c.organization_id = $1::uuid
-	LEFT JOIN lmsapp.user_course_progress p ON p.user_id = e.user_id AND p.course_id = e.course_id
-		AND p.organization_id = $1::uuid AND p.module_id IS NULL AND p.lesson_block_id IS NULL
-	LEFT JOIN LATERAL (
-		SELECT a.status, a.score_percent, a.finished_at
-		FROM lmsapp.exam_attempts a
-		WHERE a.organization_id = $1::uuid AND a.user_id = e.user_id AND a.course_id = e.course_id
-		ORDER BY a.started_at DESC, a.attempt_number DESC LIMIT 1
-	) attempt ON true` + reportFilter
-
-const reportFilter = `
-	WHERE ($2::uuid IS NULL OR e.user_id = $2::uuid)
-		AND ($3::uuid IS NULL OR u.subdivision_id = $3::uuid)
-		AND ($4::uuid IS NULL OR e.course_id = $4::uuid)
-		AND ($5::timestamptz IS NULL OR e.assigned_at >= $5::timestamptz)
-		AND ($6::timestamptz IS NULL OR e.assigned_at < $6::timestamptz)`
-
-const reportCount = effectiveAssignments + `
-	SELECT count(*)::int FROM effective e
-	JOIN lmsapp.users u ON u.id = e.user_id AND u.organization_id = $1::uuid` + reportFilter
-
 func scanReport(row interface{ Scan(...any) error }) (ReportRow, error) {
 	var item ReportRow
 	var due, completed, examFinished sql.NullTime
@@ -227,7 +136,7 @@ func scanReport(row interface{ Scan(...any) error }) (ReportRow, error) {
 	var examScore sql.NullInt32
 	err := row.Scan(&item.UserID, &item.EmployeeName, &item.SubdivisionID, &item.CourseID,
 		&item.CourseTitle, &item.AssignedAt, &due, &item.ProgressStatus, &item.ProgressPercent,
-		&completed, &examStatus, &examScore, &examFinished)
+		&completed, &examStatus, &examScore, &examFinished, &item.ExamID, &item.ContentType)
 	if err != nil {
 		return ReportRow{}, err
 	}
@@ -267,13 +176,13 @@ func (h *Handler) Reports(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	args := filter.args(p.OrganizationID.String())
+	args := filter.args(p)
 	var total int
 	if err := h.pool.QueryRow(ctx, reportCount, args...).Scan(&total); err != nil {
 		internalError(w, "count reports", err)
 		return
 	}
-	rows, err := h.pool.Query(ctx, reportSelect+` ORDER BY u.last_name, u.first_name, u.id, c.title, c.id LIMIT $7 OFFSET $8`, append(args, limit, offset)...)
+	rows, err := h.pool.Query(ctx, reportSelect+` ORDER BY u.last_name, u.first_name, u.id, coalesce(c.title,x.title),coalesce(c.id,x.id) LIMIT $8 OFFSET $9`, append(args, limit, offset)...)
 	if err != nil {
 		internalError(w, "list reports", err)
 		return
@@ -308,7 +217,7 @@ func (h *Handler) ExportCSV(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
 	// Cap synchronous exports to keep memory and response time bounded.
-	rows, err := h.pool.Query(ctx, reportSelect+` ORDER BY u.last_name, u.first_name, u.id, c.title, c.id LIMIT 10001`, filter.args(p.OrganizationID.String())...)
+	rows, err := h.pool.Query(ctx, reportSelect+` ORDER BY u.last_name, u.first_name, u.id, coalesce(c.title,x.title),coalesce(c.id,x.id) LIMIT 10001`, filter.args(p)...)
 	if err != nil {
 		internalError(w, "export reports", err)
 		return
@@ -336,13 +245,13 @@ func (h *Handler) ExportCSV(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	csvw := csv.NewWriter(w)
-	_ = csvw.Write([]string{"user_id", "employee_name", "subdivision_id", "course_id", "course_title", "assigned_at", "due_at", "progress_status", "progress_percent", "completed_at", "exam_status", "exam_score_percent", "exam_finished_at"})
+	_ = csvw.Write([]string{"user_id", "employee_name", "subdivision_id", "course_id", "course_title", "assigned_at", "due_at", "progress_status", "progress_percent", "completed_at", "exam_status", "exam_score_percent", "exam_finished_at", "exam_id", "content_type"})
 	for _, item := range items {
 		_ = csvw.Write([]string{
-			item.UserID, safeCSVText(item.EmployeeName), item.SubdivisionID, item.CourseID,
+			item.UserID, safeCSVText(item.EmployeeName), item.SubdivisionID, stringValue(item.CourseID),
 			safeCSVText(item.CourseTitle), item.AssignedAt.Format(time.RFC3339), timeString(item.DueAt),
 			item.ProgressStatus, strconv.Itoa(item.ProgressPercent), timeString(item.CompletedAt),
-			stringValue(item.ExamStatus), intValue(item.ExamScorePercent), timeString(item.ExamFinishedAt),
+			stringValue(item.ExamStatus), intValue(item.ExamScorePercent), timeString(item.ExamFinishedAt), stringValue(item.ExamID), item.ContentType,
 		})
 	}
 	csvw.Flush()
@@ -389,7 +298,7 @@ func principal(w http.ResponseWriter, r *http.Request) (core_auth.Principal, boo
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return core_auth.Principal{}, false
 	}
-	if !core_auth.CanManage(p.Role) {
+	if p.Role != "owner" && p.Role != "admin" {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return core_auth.Principal{}, false
 	}

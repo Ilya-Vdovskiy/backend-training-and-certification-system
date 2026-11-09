@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
-import { clearSession, request, type Row } from "../api";
+import { clearSession, request, session, type Row } from "../api";
 import { theme, toggleTheme } from "../theme";
 import { canInstall, installApp, standalone } from "../install";
 const router = useRouter();
@@ -22,7 +22,8 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    Object.assign(settings, await request<Row>("/admin/settings"));
+    if (session.user?.role === "owner")
+      Object.assign(settings, await request<Row>("/admin/settings"));
   } catch (cause) {
     error.value = (cause as Error).message;
   } finally {
@@ -80,7 +81,7 @@ onMounted(load);
   </div>
   <div v-if="loading" class="loading">Загружаем настройки…</div>
   <template v-else
-    ><div class="settings-row">
+    ><div v-if="session.user?.role === 'owner'" class="settings-row">
       <div class="settings-label">
         <h2>Регион и время</h2>
         <p>Язык и часовой пояс для дат и уведомлений организации.</p>
@@ -115,7 +116,7 @@ onMounted(load);
         </div>
       </form>
     </div>
-    <div class="settings-row">
+    <div v-if="session.user?.role === 'owner'" class="settings-row">
       <div class="settings-label">
         <h2>Уведомления</h2>
         <p>
@@ -179,7 +180,7 @@ onMounted(load);
         </div>
       </div>
     </div>
-    <div class="settings-row">
+    <div v-if="!session.user?.impersonator" class="settings-row">
       <div class="settings-label">
         <h2>Безопасность</h2>
         <p>

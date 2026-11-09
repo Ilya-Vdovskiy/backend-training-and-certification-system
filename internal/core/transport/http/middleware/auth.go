@@ -33,7 +33,7 @@ func Authenticate(verifier TokenVerifier) Middleware {
 				writeAuthError(w, http.StatusUnauthorized)
 				return
 			}
-			if strings.HasPrefix(r.URL.Path, "/api/v1/admin/") && !core_auth.CanManage(principal.Role) {
+			if strings.HasPrefix(r.URL.Path, "/api/v1/admin/") && (principal.Role != "owner" && principal.Role != "admin") {
 				writeAuthError(w, http.StatusForbidden)
 				return
 			}

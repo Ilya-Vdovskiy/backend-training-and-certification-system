@@ -12,7 +12,7 @@ type ResultRow struct {
 	UserID        string     `json:"user_id"`
 	EmployeeName  string     `json:"employee_name"`
 	SubdivisionID string     `json:"subdivision_id"`
-	CourseID      string     `json:"course_id"`
+	CourseID      *string    `json:"course_id"`
 	CourseTitle   string     `json:"course_title"`
 	ExamID        string     `json:"exam_id"`
 	ExamTitle     string     `json:"exam_title"`
@@ -29,7 +29,7 @@ const resultsFrom = `
 	FROM lmsapp.exam_attempts a
 	JOIN lmsapp.users u ON u.id = a.user_id AND u.organization_id = a.organization_id
 	JOIN lmsapp.exams x ON x.id = a.exam_id AND x.organization_id = a.organization_id
-	JOIN lmsapp.courses c ON c.id = a.course_id AND c.organization_id = a.organization_id`
+	LEFT JOIN lmsapp.courses c ON c.id = a.course_id AND c.organization_id = a.organization_id`
 
 const resultsFilter = `
 	WHERE a.organization_id = $1::uuid
@@ -37,14 +37,14 @@ const resultsFilter = `
 		AND ($3::uuid IS NULL OR u.subdivision_id = $3::uuid)
 		AND ($4::uuid IS NULL OR a.course_id = $4::uuid)
 		AND ($5::timestamptz IS NULL OR coalesce(a.finished_at, a.started_at) >= $5::timestamptz)
-		AND ($6::timestamptz IS NULL OR coalesce(a.finished_at, a.started_at) < $6::timestamptz)`
+		AND ($6::timestamptz IS NULL OR coalesce(a.finished_at, a.started_at) < $6::timestamptz) AND ($7::uuid[] IS NULL OR u.subdivision_id=ANY($7::uuid[]))`
 
 const resultsCount = `SELECT count(*)::int ` + resultsFrom + resultsFilter
 
 const resultsSelect = `
 	SELECT a.id::text, u.id::text,
 		concat_ws(' ', u.last_name, u.first_name, u.middle_name), u.subdivision_id::text,
-		c.id::text, c.title, x.id::text, x.title, a.status::text, a.attempt_number,
+		c.id::text, coalesce(c.title,'Самостоятельный тест'), x.id::text, x.title, a.status::text, a.attempt_number,
 		a.score_points, a.score_percent, a.is_final, a.started_at, a.finished_at ` +
 	resultsFrom + resultsFilter
 
@@ -65,13 +65,13 @@ func (h *Handler) Results(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	args := filter.args(p.OrganizationID.String())
+	args := filter.args(p)
 	var total int
 	if err := h.pool.QueryRow(ctx, resultsCount, args...).Scan(&total); err != nil {
 		internalError(w, "count exam results", err)
 		return
 	}
-	rows, err := h.pool.Query(ctx, resultsSelect+` ORDER BY coalesce(a.finished_at, a.started_at) DESC, a.id DESC LIMIT $7 OFFSET $8`, append(args, limit, offset)...)
+	rows, err := h.pool.Query(ctx, resultsSelect+` ORDER BY coalesce(a.finished_at, a.started_at) DESC, a.id DESC LIMIT $8 OFFSET $9`, append(args, limit, offset)...)
 	if err != nil {
 		internalError(w, "list exam results", err)
 		return

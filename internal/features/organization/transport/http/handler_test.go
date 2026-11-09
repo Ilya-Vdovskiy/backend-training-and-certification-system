@@ -10,15 +10,15 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestManagerCannotPatchOrganization(t *testing.T) {
+func TestDepartmentAdminCannotPatchOrganization(t *testing.T) {
 	id := uuid.New()
 	r := httptest.NewRequest(http.MethodPatch, "/admin/organizations/"+id.String(), strings.NewReader(`{"name":"Changed"}`))
 	r.SetPathValue("id", id.String())
-	r = r.WithContext(core_auth.WithPrincipal(r.Context(), core_auth.Principal{UserID: uuid.New(), OrganizationID: id, Role: "manager"}))
+	r = r.WithContext(core_auth.WithPrincipal(r.Context(), core_auth.Principal{UserID: uuid.New(), OrganizationID: id, Role: "admin"}))
 	w := httptest.NewRecorder()
 	NewHandler(nil).patch(w, r)
 	if w.Code != http.StatusForbidden {
-		t.Fatalf("manager patch status = %d, want 403", w.Code)
+		t.Fatalf("department administrator patch status = %d, want 403", w.Code)
 	}
 }
 
@@ -32,8 +32,8 @@ func TestOrganizationPathCannotCrossTenant(t *testing.T) {
 		t.Fatal("tenant admin gained access to another organization")
 	}
 	_, allowed = parseID(r, core_auth.Principal{OrganizationID: owner, Role: "super_admin"})
-	if !allowed {
-		t.Fatal("super administrator should be able to manage organizations")
+	if allowed {
+		t.Fatal("platform session must enter an organization through impersonation")
 	}
 }
 
@@ -56,8 +56,8 @@ func TestOrganizationValidationRejectsUnsafeLogoURL(t *testing.T) {
 	}
 }
 
-func TestInitialAdminInput(t *testing.T) {
-	in := initialAdminInput{FirstName: " Test ", LastName: "Admin", Email: "Admin@example.com", Login: "Admin@example.com", Password: "long-test-password-123"}
+func TestInitialOwnerInput(t *testing.T) {
+	in := initialOwnerInput{FirstName: " Test ", LastName: "Admin", Email: "Admin@example.com", Login: "Admin@example.com", Password: "long-test-password-123"}
 	if !in.normalizeAndValidate() || in.Email != "admin@example.com" || in.SubdivisionName != "Main" {
 		t.Fatal("valid initial administrator input rejected or not normalized")
 	}

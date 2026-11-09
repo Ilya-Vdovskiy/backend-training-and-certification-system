@@ -1,16 +1,21 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
-import { request, allRows, rows, type Row, type List } from "../api";
+import { canEditResource, request, allRows, rows, type Row } from "../api";
+import ScopeField from "../components/ScopeField.vue";
+import { validateForm } from "../forms";
 const route = useRoute(),
   router = useRouter(),
   id = typeof route.params.id === "string" ? route.params.id : "";
 const loading = ref(true),
   saving = ref(false),
+  statusSaving = ref(false),
   error = ref(""),
   success = ref(""),
   courses = ref<Row[]>([]),
   active = ref(false);
+const originalScope = ref<string[]>([]);
+const editable = computed(() => !id || canEditResource(originalScope.value));
 type Option = { option_text: string; is_correct: boolean };
 type Question = {
   type: string;
@@ -27,7 +32,7 @@ const form = reactive<{
   max_attempts: number | null;
   time_limit_minutes: number | null;
   shuffle_questions: boolean;
-  shuffle_options: boolean;
+  subdivision_ids: string[];
   questions: Question[];
 }>({
   course_id: "",
@@ -37,7 +42,7 @@ const form = reactive<{
   max_attempts: 3,
   time_limit_minutes: 20,
   shuffle_questions: true,
-  shuffle_options: true,
+  subdivision_ids: [],
   questions: [],
 });
 function addQuestion() {
@@ -70,14 +75,15 @@ async function load() {
     ]);
     courses.value = rows(courseData);
     if (exam) {
-      form.course_id = exam.course_id;
+      form.course_id = exam.course_id || "";
+      form.subdivision_ids = exam.subdivision_ids || [];
+      originalScope.value = [...form.subdivision_ids];
       form.title = exam.title;
       form.description = exam.description || "";
       form.passing_score_percent = exam.passing_score_percent;
       form.max_attempts = exam.max_attempts;
       form.time_limit_minutes = exam.time_limit_minutes;
       form.shuffle_questions = exam.shuffle_questions;
-      form.shuffle_options = exam.shuffle_options;
       form.questions = (exam.questions || []).map((q: Row) => ({
         type: q.type,
         question_text: q.question_text,
@@ -98,8 +104,10 @@ async function load() {
 }
 onMounted(load);
 async function save() {
+  if (!editable.value) return;
   error.value = "";
   success.value = "";
+  if (!validateForm("#exam-form")) return;
   if (!form.questions.length) {
     error.value = "Добавьте хотя бы один вопрос.";
     return;
@@ -139,7 +147,8 @@ async function save() {
     const result = await request<Row>(`/admin/exams${id ? `/${id}` : ""}`, {
       method: id ? "PUT" : "POST",
       body: {
-        course_id: form.course_id,
+        course_id: form.course_id || null,
+        subdivision_ids: form.subdivision_ids,
         title: form.title.trim(),
         description: form.description.trim() || null,
         passing_score_percent: Number(form.passing_score_percent),
@@ -148,7 +157,7 @@ async function save() {
           ? Number(form.time_limit_minutes)
           : null,
         shuffle_questions: form.shuffle_questions,
-        shuffle_options: form.shuffle_options,
+        shuffle_options: false,
         questions,
       },
     });
@@ -164,15 +173,20 @@ async function save() {
   }
 }
 async function toggleActive() {
+  if (!editable.value || loading.value || saving.value || statusSaving.value)
+    return;
+  const nextActive = !active.value;
+  statusSaving.value = true;
   try {
-    await request(
-      `/admin/exams/${id}/${active.value ? "archive" : "activate"}`,
-      { method: "POST" },
-    );
-    active.value = !active.value;
+    await request(`/admin/exams/${id}/${nextActive ? "activate" : "archive"}`, {
+      method: "POST",
+    });
+    active.value = nextActive;
     success.value = active.value ? "Тест включён." : "Тест выключен.";
   } catch (cause) {
     error.value = (cause as Error).message;
+  } finally {
+    statusSaving.value = false;
   }
 }
 </script>
@@ -186,11 +200,19 @@ async function toggleActive() {
       <p>Вопросы и правила аттестации</p>
     </div>
     <div class="page-actions">
-      <button v-if="id" class="button" @click="toggleActive">
+      <button
+        type="button"
+        v-if="id && editable"
+        class="button"
+        :disabled="loading || saving || statusSaving"
+        @click="toggleActive"
+      >
         {{ active ? "Выключить" : "Включить" }}</button
       ><button
+        type="button"
+        v-if="editable"
         class="button primary"
-        :disabled="saving || loading"
+        :disabled="saving || loading || statusSaving"
         @click="save"
       >
         {{ saving ? "Сохраняем…" : "Сохранить" }}
@@ -202,191 +224,222 @@ async function toggleActive() {
     {{ success }}
   </div>
   <div v-if="loading" class="loading">Загружаем тест…</div>
-  <template v-else
-    ><section class="panel">
-      <h2>Параметры теста</h2>
-      <div class="field-grid">
-        <div class="field">
-          <label for="exam-title">Название</label
-          ><input
-            id="exam-title"
-            v-model="form.title"
-            class="input"
-            maxlength="50"
-            required
-          />
-        </div>
-        <div class="field">
-          <label for="exam-course">Курс</label
-          ><select id="exam-course" v-model="form.course_id" :disabled="!!id">
-            <option value="">Выберите курс</option>
-            <option
-              v-for="course in courses"
-              :key="course.id"
-              :value="course.id"
+  <form v-else id="exam-form" @submit.prevent="save">
+    <div v-if="!editable" class="notice-box" role="status">
+      Общий материал · только просмотр. Изменения доступны руководителю.
+    </div>
+    <fieldset class="editor-fieldset" :disabled="!editable">
+      <section class="panel">
+        <h2>Параметры теста</h2>
+        <div class="field-grid">
+          <div class="field">
+            <label for="exam-title">Название</label
+            ><input
+              id="exam-title"
+              v-model="form.title"
+              class="input"
+              maxlength="50"
+              required
+            />
+          </div>
+          <div class="field">
+            <label for="exam-course">Курс</label
+            ><select id="exam-course" v-model="form.course_id">
+              <option value="">Отдельный тест, без курса</option>
+              <option
+                v-for="course in courses"
+                :key="course.id"
+                :value="course.id"
+              >
+                {{ course.title }}
+              </option>
+            </select>
+          </div>
+          <div class="field span-2">
+            <label for="exam-description">Описание</label
+            ><textarea
+              id="exam-description"
+              v-model="form.description"
+            ></textarea>
+          </div>
+          <div class="field">
+            <label for="passing-score">Проходной балл, %</label
+            ><input
+              id="passing-score"
+              v-model.number="form.passing_score_percent"
+              class="input"
+              type="number"
+              min="1"
+              max="100"
+              required
+            />
+          </div>
+          <div class="field">
+            <label for="max-attempts">Максимум попыток</label
+            ><input
+              id="max-attempts"
+              v-model.number="form.max_attempts"
+              class="input"
+              type="number"
+              min="1"
+              placeholder="Без ограничения"
+            />
+          </div>
+          <div class="field">
+            <label for="time-limit">Время, мин</label
+            ><input
+              id="time-limit"
+              v-model.number="form.time_limit_minutes"
+              class="input"
+              type="number"
+              min="1"
+              placeholder="Без ограничения"
+            />
+          </div>
+          <div class="field" style="justify-content: center">
+            <label class="inline-check"
+              ><input
+                v-model="form.shuffle_questions"
+                type="checkbox"
+              />Перемешивать вопросы</label
             >
-              {{ course.title }}
-            </option>
-          </select>
+          </div>
+          <div class="field span-2">
+            <ScopeField
+              v-model="form.subdivision_ids"
+              label="Доступ к тесту"
+            /><small class="muted"
+              >Тест, привязанный к курсу, назначается вместе с ним.</small
+            >
+          </div>
         </div>
-        <div class="field span-2">
-          <label for="exam-description">Описание</label
-          ><textarea
-            id="exam-description"
-            v-model="form.description"
-          ></textarea>
-        </div>
-        <div class="field">
-          <label for="passing-score">Проходной балл, %</label
-          ><input
-            id="passing-score"
-            v-model.number="form.passing_score_percent"
-            class="input"
-            type="number"
-            min="1"
-            max="100"
-          />
-        </div>
-        <div class="field">
-          <label for="max-attempts">Максимум попыток</label
-          ><input
-            id="max-attempts"
-            v-model.number="form.max_attempts"
-            class="input"
-            type="number"
-            min="1"
-            placeholder="Без ограничения"
-          />
-        </div>
-        <div class="field">
-          <label for="time-limit">Время, мин</label
-          ><input
-            id="time-limit"
-            v-model.number="form.time_limit_minutes"
-            class="input"
-            type="number"
-            min="1"
-            placeholder="Без ограничения"
-          />
-        </div>
-        <div class="field" style="justify-content: center">
-          <label class="inline-check"
-            ><input
-              v-model="form.shuffle_questions"
-              type="checkbox"
-            />Перемешивать вопросы</label
-          ><label class="inline-check"
-            ><input
-              v-model="form.shuffle_options"
-              type="checkbox"
-            />Перемешивать варианты</label
-          >
-        </div>
-      </div>
-    </section>
-    <div class="section-heading" style="margin-top: 27px">
-      <h2>
-        Вопросы <span class="muted numeric">{{ form.questions.length }}</span>
-      </h2>
-      <button class="button" @click="addQuestion">Добавить вопрос</button>
-    </div>
-    <div v-if="!form.questions.length" class="empty">
-      Добавьте первый вопрос, чтобы сохранить тест.
-    </div>
-    <section v-for="(q, qi) in form.questions" :key="qi" class="editor-section">
-      <div class="editor-section-head">
-        <h2>Вопрос {{ qi + 1 }}</h2>
+      </section>
+      <div class="section-heading" style="margin-top: 27px">
+        <h2>
+          Вопросы <span class="muted numeric">{{ form.questions.length }}</span>
+        </h2>
         <button
-          class="text-button"
-          style="color: var(--negative)"
-          @click="form.questions.splice(qi, 1)"
+          type="button"
+          v-if="editable"
+          class="button"
+          @click="addQuestion"
         >
-          Удалить
+          Добавить вопрос
         </button>
       </div>
-      <div class="field-grid">
-        <div class="field">
-          <label :for="`question-${qi}-type`">Тип ответа</label
-          ><select
-            :id="`question-${qi}-type`"
-            v-model="q.type"
-            @change="changeType(q)"
-          >
-            <option value="single_choice">Один вариант</option>
-            <option value="multiple_choice">Несколько вариантов</option>
-            <option value="free_text">Свободный ответ</option>
-          </select>
-        </div>
-        <div class="field">
-          <label :for="`question-${qi}-points`">Баллы</label
-          ><input
-            :id="`question-${qi}-points`"
-            v-model.number="q.points"
-            class="input"
-            type="number"
-            min="1"
-          />
-        </div>
-        <div class="field span-2">
-          <label :for="`question-${qi}-text`">Текст вопроса</label
-          ><textarea
-            :id="`question-${qi}-text`"
-            v-model="q.question_text"
-            required
-          ></textarea>
-        </div>
-        <div class="field span-2">
-          <label :for="`question-${qi}-explanation`"
-            >Пояснение после ответа</label
-          ><input
-            :id="`question-${qi}-explanation`"
-            v-model="q.explanation"
-            class="input"
-          />
-        </div>
+      <div v-if="!form.questions.length" class="empty">
+        Добавьте первый вопрос, чтобы сохранить тест.
       </div>
-      <div v-if="q.type !== 'free_text'" style="margin-top: 18px">
-        <div class="section-heading">
-          <h3>Варианты ответа</h3>
+      <section
+        v-for="(q, qi) in form.questions"
+        :key="qi"
+        class="editor-section"
+      >
+        <div class="editor-section-head">
+          <h2>Вопрос {{ qi + 1 }}</h2>
           <button
-            class="button small"
-            @click="q.options.push({ option_text: '', is_correct: false })"
-          >
-            Добавить вариант
-          </button>
-        </div>
-        <div v-for="(option, oi) in q.options" :key="oi" class="item-row">
-          <label
-            class="inline-check"
-            :title="
-              q.type === 'single_choice' ? 'Правильный ответ' : 'Верный вариант'
-            "
-            ><input
-              :type="q.type === 'single_choice' ? 'radio' : 'checkbox'"
-              :name="`correct-${qi}`"
-              :checked="option.is_correct"
-              @change="
-                q.type === 'single_choice'
-                  ? q.options.forEach(
-                      (o, index) => (o.is_correct = index === oi),
-                    )
-                  : (option.is_correct = !option.is_correct)
-              " /></label
-          ><input
-            v-model="option.option_text"
-            class="input"
-            :aria-label="`Вариант ${oi + 1}`"
-            placeholder="Текст варианта"
-          /><button
+            type="button"
             class="text-button"
             style="color: var(--negative)"
-            :aria-label="`Удалить вариант ${oi + 1}`"
-            @click="q.options.splice(oi, 1)"
+            v-if="editable"
+            @click="form.questions.splice(qi, 1)"
           >
             Удалить
           </button>
         </div>
-      </div>
-    </section></template
-  >
+        <div class="field-grid">
+          <div class="field">
+            <label :for="`question-${qi}-type`">Тип ответа</label
+            ><select
+              :id="`question-${qi}-type`"
+              v-model="q.type"
+              required
+              @change="changeType(q)"
+            >
+              <option value="single_choice">Один вариант</option>
+              <option value="multiple_choice">Несколько вариантов</option>
+              <option value="free_text">Свободный ответ</option>
+            </select>
+          </div>
+          <div class="field">
+            <label :for="`question-${qi}-points`">Баллы</label
+            ><input
+              :id="`question-${qi}-points`"
+              v-model.number="q.points"
+              required
+              class="input"
+              type="number"
+              min="1"
+            />
+          </div>
+          <div class="field span-2">
+            <label :for="`question-${qi}-text`">Текст вопроса</label
+            ><textarea
+              :id="`question-${qi}-text`"
+              v-model="q.question_text"
+              required
+            ></textarea>
+          </div>
+          <div class="field span-2">
+            <label :for="`question-${qi}-explanation`"
+              >Пояснение после ответа</label
+            ><input
+              :id="`question-${qi}-explanation`"
+              v-model="q.explanation"
+              class="input"
+            />
+          </div>
+        </div>
+        <div v-if="q.type !== 'free_text'" style="margin-top: 18px">
+          <div class="section-heading">
+            <h3>Варианты ответа <span class="required-mark">*</span></h3>
+            <button
+              type="button"
+              class="button small"
+              v-if="editable"
+              @click="q.options.push({ option_text: '', is_correct: false })"
+            >
+              Добавить вариант
+            </button>
+          </div>
+          <div v-for="(option, oi) in q.options" :key="oi" class="item-row">
+            <label
+              class="inline-check"
+              :title="
+                q.type === 'single_choice'
+                  ? 'Правильный ответ'
+                  : 'Верный вариант'
+              "
+              ><input
+                :type="q.type === 'single_choice' ? 'radio' : 'checkbox'"
+                :name="`correct-${qi}`"
+                :checked="option.is_correct"
+                @change="
+                  q.type === 'single_choice'
+                    ? q.options.forEach(
+                        (o, index) => (o.is_correct = index === oi),
+                      )
+                    : (option.is_correct = !option.is_correct)
+                " /></label
+            ><input
+              v-model="option.option_text"
+              required
+              class="input"
+              :aria-label="`Вариант ${oi + 1}`"
+              placeholder="Текст варианта"
+            /><button
+              type="button"
+              class="text-button"
+              style="color: var(--negative)"
+              :aria-label="`Удалить вариант ${oi + 1}`"
+              v-if="editable"
+              @click="q.options.splice(oi, 1)"
+            >
+              Удалить
+            </button>
+          </div>
+        </div>
+      </section>
+    </fieldset>
+  </form>
 </template>
