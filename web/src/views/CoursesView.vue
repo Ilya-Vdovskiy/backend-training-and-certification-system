@@ -1,0 +1,170 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from "vue";
+import { RouterLink } from "vue-router";
+import { request, allRows, type Row } from "../api";
+const items = ref<Row[]>([]),
+  loading = ref(true),
+  error = ref(""),
+  status = ref(""),
+  offset = ref(0);
+const filtered = computed(() =>
+  status.value
+    ? items.value.filter((item) => item.status === status.value)
+    : items.value,
+);
+const size = 50;
+const visible = computed(() =>
+  filtered.value.slice(offset.value, offset.value + size),
+);
+async function load() {
+  loading.value = true;
+  error.value = "";
+  try {
+    items.value = await allRows("/admin/courses");
+    if (offset.value >= filtered.value.length) offset.value = 0;
+  } catch (cause) {
+    error.value = (cause as Error).message;
+  } finally {
+    loading.value = false;
+  }
+}
+async function action(item: Row, verb: "publish" | "archive") {
+  if (verb === "archive" && !confirm(`Архивировать курс «${item.title}»?`))
+    return;
+  try {
+    await request(`/admin/courses/${item.id}/${verb}`, { method: "POST" });
+    await load();
+  } catch (cause) {
+    error.value = (cause as Error).message;
+  }
+}
+function changePage(direction: number) {
+  offset.value = Math.max(0, offset.value + direction * size);
+}
+onMounted(load);
+watch(status, () => {
+  offset.value = 0;
+});
+</script>
+<template>
+  <div class="page-head">
+    <div>
+      <h1>Курсы</h1>
+      <p>Материалы для подготовки команды</p>
+    </div>
+    <RouterLink to="/courses/new" class="button primary">Новый курс</RouterLink>
+  </div>
+  <div class="tabs" role="tablist" aria-label="Статус курсов">
+    <button
+      v-for="tab in [
+        { key: '', label: 'Все' },
+        { key: 'draft', label: 'Черновики' },
+        { key: 'published', label: 'Опубликованные' },
+        { key: 'archived', label: 'Архив' },
+      ]"
+      :key="tab.key"
+      class="tab"
+      :class="{ active: status === tab.key }"
+      @click="status = tab.key"
+    >
+      {{ tab.label }}
+    </button>
+  </div>
+  <div v-if="error" class="error-box" role="alert" style="margin-top: 20px">
+    {{ error }} <button class="link" @click="load">Повторить</button>
+  </div>
+  <div v-if="loading" class="loading">Загружаем курсы…</div>
+  <div v-else-if="!error && !filtered.length" class="empty">
+    Курсов с таким статусом пока нет.
+  </div>
+  <div v-else-if="!error" class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Курс</th>
+          <th>Категория</th>
+          <th>Длительность</th>
+          <th>Статус</th>
+          <th class="align-right">Действия</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="item in visible" :key="item.id">
+          <td>
+            <RouterLink class="row-title" :to="`/courses/${item.id}`">{{
+              item.title
+            }}</RouterLink>
+            <div class="row-subtitle">
+              {{ item.description || "Без описания" }}
+            </div>
+          </td>
+          <td>
+            {{
+              item.category === "mandatory"
+                ? "Обязательный"
+                : item.category === "urgent"
+                  ? "Срочный"
+                  : "Дополнительный"
+            }}
+          </td>
+          <td class="numeric">
+            {{ item.duration ? `${item.duration} мин` : "—" }}
+          </td>
+          <td>
+            <span
+              class="badge"
+              :class="
+                item.status === 'published'
+                  ? 'positive'
+                  : item.status === 'archived'
+                    ? 'negative'
+                    : ''
+              "
+              >{{
+                item.status === "published"
+                  ? "Опубликован"
+                  : item.status === "archived"
+                    ? "Архив"
+                    : "Черновик"
+              }}</span
+            >
+          </td>
+          <td class="align-right">
+            <div class="page-actions" style="justify-content: flex-end">
+              <RouterLink :to="`/courses/${item.id}`" class="link small"
+                >Открыть</RouterLink
+              ><button
+                v-if="item.status === 'draft'"
+                class="link small"
+                @click="action(item, 'publish')"
+              >
+                Опубликовать</button
+              ><button
+                v-if="item.status !== 'archived'"
+                class="link small"
+                style="color: var(--negative)"
+                @click="action(item, 'archive')"
+              >
+                Архив
+              </button>
+            </div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <div v-if="!loading && !error && filtered.length > size" class="pagination">
+    <span
+      >{{ offset + 1 }}–{{ offset + visible.length }} из
+      {{ filtered.length }}</span
+    ><button class="button small" :disabled="!offset" @click="changePage(-1)">
+      Назад</button
+    ><button
+      class="button small"
+      :disabled="offset + size >= filtered.length"
+      @click="changePage(1)"
+    >
+      Далее
+    </button>
+  </div>
+</template>

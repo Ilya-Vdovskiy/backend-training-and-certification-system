@@ -1,0 +1,256 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
+import { gsap } from "gsap";
+import { clearSession, session } from "./api";
+import { theme, toggleTheme } from "./theme";
+
+const route = useRoute();
+const router = useRouter();
+const menuOpen = ref(false);
+const menuPanel = ref<HTMLElement | null>(null);
+const online = ref(navigator.onLine);
+const isLogin = computed(() => route.path === "/login");
+const title = computed(() => String(route.meta.title || "Панель"));
+const items = computed(() =>
+  [
+    { path: "/", label: "Обзор", icon: "grid" },
+    { path: "/people", label: "Сотрудники", icon: "people" },
+    {
+      path: "/subdivisions",
+      label: "Подразделения",
+      icon: "layers",
+      roles: ["admin", "super_admin"],
+    },
+    { path: "/courses", label: "Курсы", icon: "book" },
+    { path: "/exams", label: "Тесты", icon: "check" },
+    { path: "/knowledge", label: "Справочник", icon: "file" },
+    { path: "/media", label: "Медиа", icon: "image" },
+    { path: "/assignments", label: "Назначения", icon: "send" },
+    { path: "/analytics", label: "Аналитика", icon: "chart" },
+    { path: "/reports", label: "Отчёты", icon: "table" },
+    {
+      path: "/organizations",
+      label: "Организации",
+      icon: "building",
+      roles: ["admin", "super_admin"],
+    },
+    {
+      path: "/settings",
+      label: "Настройки",
+      icon: "settings",
+      roles: ["admin", "super_admin"],
+    },
+  ].filter(
+    (item) => !item.roles || item.roles.includes(String(session.user?.role)),
+  ),
+);
+
+const iconPaths: Record<string, string> = {
+  grid: "M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z",
+  people:
+    "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
+  layers: "m12 2 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 17l9 5 9-5",
+  book: "M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z",
+  check:
+    "M9 11l3 3L22 4M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11",
+  file: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h8",
+  image:
+    "M3 3h18v18H3zM8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM21 15l-5-5L5 21",
+  send: "M22 2 11 13M22 2l-7 20-4-9-9-4z",
+  chart: "M3 3v18h18M7 16l4-5 3 2 5-7",
+  table: "M3 3h18v18H3zM3 9h18M3 15h18M9 3v18",
+  building:
+    "M4 22V4a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v18M2 22h20M8 6h2M14 6h2M8 10h2M14 10h2M8 14h2M14 14h2M9 22v-4h6v4",
+  settings:
+    "M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06-2.12 2.12-.06-.06A1.7 1.7 0 0 0 15.75 18.7 1.7 1.7 0 0 0 14.7 20.25V21h-3v-.75A1.7 1.7 0 0 0 10.65 18.7a1.7 1.7 0 0 0-1.87.34l-.06.06L6.6 16.98l.06-.06A1.7 1.7 0 0 0 7 15.05 1.7 1.7 0 0 0 5.45 14H4.7v-3h.75A1.7 1.7 0 0 0 7 9.95a1.7 1.7 0 0 0-.34-1.87L6.6 8.02 8.72 5.9l.06.06A1.7 1.7 0 0 0 10.65 6.3 1.7 1.7 0 0 0 11.7 4.75V4h3v.75A1.7 1.7 0 0 0 15.75 6.3a1.7 1.7 0 0 0 1.87-.34l.06-.06 2.12 2.12-.06.06A1.7 1.7 0 0 0 19.4 9.95 1.7 1.7 0 0 0 20.95 11h.75v3h-.75A1.7 1.7 0 0 0 19.4 15Z",
+};
+
+function closeMenu() {
+  menuOpen.value = false;
+}
+function logout() {
+  clearSession();
+  closeMenu();
+  router.replace("/login");
+}
+function setOnline() {
+  online.value = navigator.onLine;
+}
+function keydown(event: KeyboardEvent) {
+  if (event.key === "Escape") closeMenu();
+}
+watch(() => route.fullPath, closeMenu);
+watch(
+  () => session.token,
+  (token) => {
+    if (!token && route.path !== "/login") router.replace("/login");
+  },
+);
+watch(menuOpen, async (open) => {
+  if (!open) return;
+  await nextTick();
+  if (
+    menuPanel.value &&
+    !matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
+    gsap.fromTo(
+      menuPanel.value,
+      { xPercent: -8, autoAlpha: 0 },
+      { xPercent: 0, autoAlpha: 1, duration: 0.22, ease: "power2.out" },
+    );
+  }
+  menuPanel.value?.querySelector<HTMLElement>("a")?.focus();
+});
+onMounted(() => {
+  window.addEventListener("online", setOnline);
+  window.addEventListener("offline", setOnline);
+  window.addEventListener("keydown", keydown);
+});
+onUnmounted(() => {
+  window.removeEventListener("online", setOnline);
+  window.removeEventListener("offline", setOnline);
+  window.removeEventListener("keydown", keydown);
+  gsap.killTweensOf(menuPanel.value);
+});
+</script>
+
+<template>
+  <RouterView v-if="isLogin" />
+  <div v-else class="app-shell">
+    <aside class="sidebar" aria-label="Основная навигация">
+      <RouterLink to="/" class="brand" aria-label="Площадка, на главную"
+        ><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span
+        ><span>площадка</span></RouterLink
+      >
+      <div class="workspace">
+        <span class="workspace-label">Рабочее пространство</span
+        ><strong>{{
+          session.user?.organization_name || "Моя организация"
+        }}</strong
+        ><small>{{
+          session.user?.role === "super_admin"
+            ? "Суперадминистратор"
+            : session.user?.role === "admin"
+              ? "Администратор"
+              : "Менеджер"
+        }}</small>
+      </div>
+      <nav class="nav-list">
+        <RouterLink
+          v-for="item in items"
+          :key="item.path"
+          :to="item.path"
+          class="nav-item"
+          :class="{
+            active:
+              route.path === item.path ||
+              (item.path !== '/' && route.path.startsWith(item.path + '/')),
+          }"
+          ><svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path :d="iconPaths[item.icon]" /></svg
+          ><span>{{ item.label }}</span></RouterLink
+        >
+      </nav>
+      <div class="sidebar-foot">
+        <button class="text-button" type="button" @click="toggleTheme">
+          {{ theme === "light" ? "Тёмная тема" : "Светлая тема" }}</button
+        ><button class="text-button" type="button" @click="logout">
+          Выйти
+        </button>
+      </div>
+    </aside>
+    <div class="main-column">
+      <header class="topbar">
+        <button
+          class="mobile-menu icon-button"
+          type="button"
+          aria-label="Открыть меню"
+          @click="menuOpen = true"
+        >
+          <span class="hamburger"></span></button
+        ><span class="topbar-title">{{ title }}</span
+        ><span class="topbar-spacer"></span
+        ><span v-if="!online" class="offline-label">Нет сети</span
+        ><button
+          class="theme-button"
+          type="button"
+          :aria-label="
+            theme === 'light' ? 'Включить тёмную тему' : 'Включить светлую тему'
+          "
+          @click="toggleTheme"
+        >
+          {{ theme === "light" ? "◐" : "◑" }}</button
+        ><span
+          class="account-initial"
+          :title="`${session.user?.first_name || ''} ${session.user?.last_name || ''}`"
+          >{{ String(session.user?.first_name || "А").slice(0, 1) }}</span
+        >
+      </header>
+      <main class="sheet" id="main">
+        <div class="page"><RouterView :key="route.fullPath" /></div>
+      </main>
+    </div>
+    <div v-if="menuOpen" class="mobile-overlay" @click.self="closeMenu">
+      <nav
+        ref="menuPanel"
+        class="mobile-panel"
+        aria-label="Мобильная навигация"
+      >
+        <div class="mobile-panel-head">
+          <span class="brand"
+            ><span class="brand-mark" aria-hidden="true"
+              ><i></i><i></i><i></i></span
+            ><span>площадка</span></span
+          ><button
+            class="icon-button"
+            type="button"
+            aria-label="Закрыть меню"
+            @click="closeMenu"
+          >
+            ×
+          </button>
+        </div>
+        <div class="workspace">
+          <span class="workspace-label">Рабочее пространство</span
+          ><strong>{{
+            session.user?.organization_name || "Моя организация"
+          }}</strong>
+        </div>
+        <RouterLink
+          v-for="item in items"
+          :key="item.path"
+          :to="item.path"
+          class="nav-item"
+          @click="closeMenu"
+          ><svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path :d="iconPaths[item.icon]" /></svg
+          >{{ item.label }}</RouterLink
+        >
+        <div class="mobile-panel-foot">
+          <button class="text-button" type="button" @click="toggleTheme">
+            {{ theme === "light" ? "Тёмная тема" : "Светлая тема" }}</button
+          ><button class="text-button" type="button" @click="logout">
+            Выйти
+          </button>
+        </div>
+      </nav>
+    </div>
+  </div>
+</template>

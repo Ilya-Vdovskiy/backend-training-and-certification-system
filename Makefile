@@ -68,3 +68,15 @@ bootstrap:
 
 test:
 	@go test ./cmd/... ./internal/...
+
+frontend-install:
+	@npm --prefix web ci
+
+frontend-dev:
+	@npm --prefix web run dev
+
+frontend-check:
+	@npm --prefix web run check
+
+frontend-build:
+	@npm --prefix web run build

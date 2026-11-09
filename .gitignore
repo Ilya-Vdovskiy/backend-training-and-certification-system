@@ -1,2 +1,5 @@
 .env
 out/
+web/node_modules/
+web/dist/
+.taste-skill/inspect*/

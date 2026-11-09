@@ -43,13 +43,34 @@ func envInput() (bootstrapInput, error) {
 	if in.venueType == "" {
 		in.venueType = "other"
 	}
-	if len(in.organizationName) < 3 || len(in.organizationName) > 100 || len(in.organizationEmail) > 100 || len(in.venueType) > 50 || len(in.city) < 3 || len(in.city) > 100 || len(in.street) < 3 || len(in.street) > 100 || len(in.houseNumber) < 1 || len(in.houseNumber) > 20 || len(in.adminFirstName) < 1 || len(in.adminFirstName) > 50 || len(in.adminLastName) < 1 || len(in.adminLastName) > 50 || len(in.adminEmail) > 100 || len(in.adminPassword) < 12 || len(in.adminPassword) > 72 {
-		return bootstrapInput{}, fmt.Errorf("invalid or missing BOOTSTRAP_* values")
+	for _, field := range []struct {
+		name  string
+		value string
+		min   int
+		max   int
+	}{
+		{"BOOTSTRAP_ORGANIZATION_NAME", in.organizationName, 3, 100},
+		{"BOOTSTRAP_ORGANIZATION_EMAIL", in.organizationEmail, 1, 100},
+		{"BOOTSTRAP_VENUE_TYPE", in.venueType, 1, 50},
+		{"BOOTSTRAP_CITY", in.city, 3, 100},
+		{"BOOTSTRAP_STREET", in.street, 3, 100},
+		{"BOOTSTRAP_HOUSE_NUMBER", in.houseNumber, 1, 20},
+		{"BOOTSTRAP_ADMIN_EMAIL", in.adminEmail, 1, 100},
+		{"BOOTSTRAP_ADMIN_PASSWORD", in.adminPassword, 12, 72},
+		{"BOOTSTRAP_ADMIN_FIRST_NAME", in.adminFirstName, 1, 50},
+		{"BOOTSTRAP_ADMIN_LAST_NAME", in.adminLastName, 1, 50},
+	} {
+		if size := len(field.value); size < field.min || size > field.max {
+			return bootstrapInput{}, fmt.Errorf("%s must contain %d to %d bytes", field.name, field.min, field.max)
+		}
 	}
-	for _, email := range []string{in.organizationEmail, in.adminEmail} {
-		address, err := mail.ParseAddress(email)
-		if err != nil || address.Address != email {
-			return bootstrapInput{}, fmt.Errorf("invalid bootstrap email")
+	for _, field := range []struct{ name, value string }{
+		{"BOOTSTRAP_ORGANIZATION_EMAIL", in.organizationEmail},
+		{"BOOTSTRAP_ADMIN_EMAIL", in.adminEmail},
+	} {
+		address, err := mail.ParseAddress(field.value)
+		if err != nil || address.Address != field.value {
+			return bootstrapInput{}, fmt.Errorf("%s must be a valid email address", field.name)
 		}
 	}
 	return in, nil
