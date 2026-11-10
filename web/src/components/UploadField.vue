@@ -74,7 +74,15 @@ async function choose(event: Event) {
     const asset = await uploadFile(
       file,
       file.name,
-      props.kind,
+      props.kind === "auto"
+        ? file.type.startsWith("image/")
+          ? "image"
+          : file.type.startsWith("video/")
+            ? "video"
+            : file.type.startsWith("audio/")
+              ? "audio"
+              : "file"
+        : props.kind,
       props.subdivisionIds,
     );
     name.value = file.name;

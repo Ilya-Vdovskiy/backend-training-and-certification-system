@@ -109,14 +109,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("hash bootstrap password: %w", err)
 	}
-	var organizationID, subdivisionID, userID uuid.UUID
+	var organizationID, userID uuid.UUID
 	if err := tx.QueryRow(ctx, `INSERT INTO lmsapp.organizations(name,email,city,street,house_number,venue_type) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, in.organizationName, in.organizationEmail, in.city, in.street, in.houseNumber, in.venueType).Scan(&organizationID); err != nil {
 		return fmt.Errorf("create organization: %w", err)
 	}
-	if err := tx.QueryRow(ctx, `INSERT INTO lmsapp.subdivisions(organization_id,name) VALUES($1,'Main') RETURNING id`, organizationID).Scan(&subdivisionID); err != nil {
-		return fmt.Errorf("create subdivision: %w", err)
-	}
-	if err := tx.QueryRow(ctx, `INSERT INTO lmsapp.users(organization_id,subdivision_id,last_name,first_name,role,status,position,email) VALUES($1,$2,$3,$4,'super_admin','active','Administrator',$5) RETURNING id`, organizationID, subdivisionID, in.adminLastName, in.adminFirstName, in.adminEmail).Scan(&userID); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO lmsapp.users(organization_id,last_name,first_name,role,status,position,email) VALUES($1,$2,$3,'super_admin','active','Administrator',$4) RETURNING id`, organizationID, in.adminLastName, in.adminFirstName, in.adminEmail).Scan(&userID); err != nil {
 		return fmt.Errorf("create admin: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO lmsapp.auth_details(user_id,login,password_hash) VALUES($1,$2,$3)`, userID, in.adminEmail, string(passwordHash)); err != nil {

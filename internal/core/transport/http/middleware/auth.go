@@ -13,22 +13,44 @@ type TokenVerifier interface {
 	VerifyToken(ctx context.Context, token string) (core_auth.Principal, error)
 }
 
+type cookieVerifier interface {
+	CookieToken(r *http.Request) (string, bool)
+	CheckCSRF(r *http.Request) bool
+}
+
+func mutation(method string) bool {
+	return method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
+}
+
 // Authenticate protects every API route except login. Admin routes also require
 // an administrative role; a valid employee token cannot access them.
 func Authenticate(verifier TokenVerifier) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/api/v1/auth/login" || (r.Method == http.MethodGet && (r.URL.Path == "/api/v1/healthz" || r.URL.Path == "/api/v1/readyz")) {
+			if (r.Method == http.MethodPost && (r.URL.Path == "/api/v1/auth/login" || r.URL.Path == "/api/v1/auth/logout" || r.URL.Path == "/api/v1/auth/return")) || (r.Method == http.MethodGet && (r.URL.Path == "/api/v1/healthz" || r.URL.Path == "/api/v1/readyz")) {
 				next.ServeHTTP(w, r)
 				return
 			}
 
 			parts := strings.Fields(r.Header.Get("Authorization"))
-			if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+			var token string
+			cookieAuth := false
+			if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
+				token = parts[1]
+			} else if len(parts) == 0 {
+				if cv, ok := verifier.(cookieVerifier); ok {
+					token, cookieAuth = cv.CookieToken(r)
+				}
+			}
+			if token == "" {
 				writeAuthError(w, http.StatusUnauthorized)
 				return
 			}
-			principal, err := verifier.VerifyToken(r.Context(), parts[1])
+			if cookieAuth && mutation(r.Method) && !verifier.(cookieVerifier).CheckCSRF(r) {
+				writeAuthError(w, http.StatusForbidden)
+				return
+			}
+			principal, err := verifier.VerifyToken(r.Context(), token)
 			if err != nil {
 				writeAuthError(w, http.StatusUnauthorized)
 				return
@@ -69,7 +91,8 @@ func CORS(origins []string) Middleware {
 			}
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-CSRF-Guard")
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Max-Age", "600")
 			if r.Method == http.MethodOptions {

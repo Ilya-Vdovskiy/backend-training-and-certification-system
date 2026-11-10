@@ -1,59 +1,81 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
-import { canEditResource, request, rows, allRows, type Row } from "../api";
+import { canEditResource, request, allRows, type Row } from "../api";
 import { validateForm } from "../forms";
 import ScopeField from "../components/ScopeField.vue";
+import MarkdownEditor from "../components/MarkdownEditor.vue";
+import LearningPreview from "../components/LearningPreview.vue";
+import MediaPreview from "../components/MediaPreview.vue";
+import UploadField from "../components/UploadField.vue";
 const route = useRoute(),
   router = useRouter(),
   id = typeof route.params.id === "string" ? route.params.id : "";
 const loading = ref(true),
   saving = ref(false),
+  uploading = ref(false),
   error = ref(""),
   success = ref(""),
-  subdivisions = ref<Row[]>([]),
   items = ref<Row[]>([]),
-  active = ref(true);
-const originalScope = ref<string[]>([]);
+  active = ref(true),
+  originalScope = ref<string[]>([]),
+  previewOpen = ref(false),
+  itemOpen = ref(false),
+  uploadKey = ref(0),
+  pendingUpload = ref("");
 const editable = computed(() => !id || canEditResource(originalScope.value));
 const form = reactive<{
   title: string;
   subtitle: string;
   subdivision_ids: string[];
 }>({ title: "", subtitle: "", subdivision_ids: [] });
-const itemForm = reactive<{
-  id: string;
-  type: string;
-  name: string;
-  description: string;
-  instructions: string;
-  text: string;
-  steps: string[];
-  original: Row;
-  position: number;
-}>({
+const itemDefaults = () => ({
   id: "",
-  type: "service",
+  type: "information",
   name: "",
   description: "",
   instructions: "",
   text: "",
-  steps: [""],
-  original: {},
+  steps: [] as string[],
+  attachments: [] as Row[],
+  original: {} as Row,
   position: 1,
 });
-const itemOpen = ref(false);
+const itemForm = reactive(itemDefaults());
+const draftContent = computed(() => ({
+  ...itemForm.original,
+  text: itemForm.text.trim(),
+  steps: itemForm.steps.map((step) => step.trim()).filter(Boolean),
+  attachments: itemForm.attachments.map((attachment) => ({ ...attachment })),
+}));
+const draftItem = computed(() => ({
+  id: itemForm.id,
+  name: itemForm.name,
+  description: itemForm.description,
+  instructions: itemForm.instructions,
+  content: draftContent.value,
+  position: itemForm.position,
+}));
+const previewValue = computed(() => {
+  const result = items.value.map((item) =>
+    itemOpen.value && item.id === itemForm.id ? draftItem.value : item,
+  );
+  if (itemOpen.value && !itemForm.id) result.push(draftItem.value);
+  return { ...form, items: result };
+});
+const needsText = computed(
+  () =>
+    !itemForm.attachments.length && !itemForm.steps.some((step) => step.trim()),
+);
 async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const [subs, collection, itemData] = await Promise.all([
-      allRows("/admin/subdivisions"),
+    const [collection, itemData] = await Promise.all([
       id ? request<Row>(`/admin/collections/${id}`) : Promise.resolve(null),
       id ? allRows(`/admin/collections/${id}/items`) : Promise.resolve([]),
     ]);
-    subdivisions.value = rows(subs);
-    items.value = rows(itemData);
+    items.value = itemData;
     if (collection) {
       form.title = collection.title;
       form.subtitle = collection.subtitle || "";
@@ -69,8 +91,8 @@ async function load() {
 }
 onMounted(load);
 async function save() {
-  if (!editable.value) return;
-  if (!validateForm("#collection-form")) return;
+  if (!editable.value || saving.value || !validateForm("#collection-form"))
+    return;
   saving.value = true;
   error.value = "";
   try {
@@ -94,48 +116,73 @@ async function save() {
   }
 }
 function newItem() {
-  Object.assign(itemForm, {
-    id: "",
-    type: "service",
-    name: "",
-    description: "",
-    instructions: "",
-    text: "",
-    steps: [""],
-    original: {},
-    position: items.value.length + 1,
-  });
+  Object.assign(itemForm, itemDefaults(), { position: items.value.length + 1 });
+  pendingUpload.value = "";
+  uploadKey.value++;
   itemOpen.value = true;
+  error.value = "";
 }
 function editItem(item: Row) {
-  Object.assign(itemForm, {
+  const content =
+    item.content && typeof item.content === "object" ? item.content : {};
+  Object.assign(itemForm, itemDefaults(), {
     id: item.id,
-    type: item.type,
+    type: item.type || "information",
     name: item.name,
     description: item.description || "",
     instructions: item.instructions || "",
-    text: item.content?.text || "",
-    steps: Array.isArray(item.content?.steps)
-      ? item.content.steps.map((step: any) =>
-          typeof step === "string" ? step : step.text || "",
+    text: content.text || content.body || content.description || "",
+    steps: Array.isArray(content.steps)
+      ? content.steps.map((step: unknown) =>
+          typeof step === "string" ? step : (step as Row)?.text || "",
         )
-      : [""],
-    original:
-      item.content && typeof item.content === "object"
-        ? { ...item.content }
-        : {},
+      : [],
+    attachments: Array.isArray(content.attachments)
+      ? content.attachments.map((attachment: Row) => ({ ...attachment }))
+      : content.media_asset_id
+        ? [
+            {
+              media_asset_id: content.media_asset_id,
+              url: content.url || "",
+              kind: content.kind || "file",
+              title: content.title || "Файл",
+            },
+          ]
+        : [],
+    original: { ...content },
     position: item.position,
   });
+  pendingUpload.value = "";
+  uploadKey.value++;
   itemOpen.value = true;
+  error.value = "";
+}
+function attach(asset: Row) {
+  itemForm.attachments.push({
+    media_asset_id: asset.id,
+    url: asset.url,
+    kind: asset.kind,
+    title: asset.title || "Файл",
+  });
+  pendingUpload.value = "";
+  uploadKey.value++;
 }
 async function saveItem() {
-  if (!editable.value) return;
-  if (!validateForm("#knowledge-item-form")) return;
-  const content = {
-    ...itemForm.original,
-    text: itemForm.text.trim(),
-    steps: itemForm.steps.map((step) => step.trim()).filter(Boolean),
-  };
+  if (
+    !editable.value ||
+    saving.value ||
+    uploading.value ||
+    !validateForm("#knowledge-item-form")
+  )
+    return;
+  if (
+    !itemForm.text.trim() &&
+    !itemForm.steps.some((step) => step.trim()) &&
+    !itemForm.attachments.length
+  ) {
+    error.value = "Добавьте текст, пункт списка или файл.";
+    return;
+  }
   saving.value = true;
   error.value = "";
   try {
@@ -148,7 +195,7 @@ async function saveItem() {
           name: itemForm.name.trim(),
           description: itemForm.description.trim() || null,
           instructions: itemForm.instructions.trim() || null,
-          content,
+          content: draftContent.value,
           position: Number(itemForm.position),
         },
       },
@@ -163,8 +210,7 @@ async function saveItem() {
   }
 }
 async function deleteItem(item: Row) {
-  if (!editable.value) return;
-  if (!confirm(`Удалить «${item.name}»?`)) return;
+  if (!editable.value || !confirm(`Удалить «${item.name}»?`)) return;
   try {
     await request(`/admin/collections/${id}/items/${item.id}`, {
       method: "DELETE",
@@ -184,17 +230,26 @@ async function deleteItem(item: Row) {
       <h1 style="margin-top: 12px">
         {{ id ? "Коллекция материалов" : "Новая коллекция" }}
       </h1>
-      <p>Доступные команде инструкции и стандарты</p>
+      <p>Инструкции и стандарты для команды</p>
     </div>
-    <button
-      v-if="editable"
-      class="button primary"
-      :disabled="saving || loading || !active"
-      @click="save"
-      type="button"
-    >
-      {{ saving ? "Сохраняем…" : "Сохранить" }}
-    </button>
+    <div class="page-actions">
+      <button
+        class="button"
+        type="button"
+        :disabled="loading || uploading"
+        @click="previewOpen = true"
+      >
+        Предпросмотр</button
+      ><button
+        v-if="editable"
+        class="button primary"
+        type="button"
+        :disabled="saving || loading || !active"
+        @click="save"
+      >
+        {{ saving ? "Сохраняем…" : "Сохранить" }}
+      </button>
+    </div>
   </div>
   <div v-if="error" class="error-box" role="alert">{{ error }}</div>
   <div v-if="success" class="notice-box success-box" role="status">
@@ -213,7 +268,7 @@ async function deleteItem(item: Row) {
           ><input
             id="collection-title"
             v-model="form.title"
-            :disabled="!editable"
+            :disabled="!editable || !active"
             required
             class="input"
             maxlength="50"
@@ -224,7 +279,7 @@ async function deleteItem(item: Row) {
           ><input
             id="collection-subtitle"
             v-model="form.subtitle"
-            :disabled="!editable"
+            :disabled="!editable || !active"
             class="input"
             maxlength="50"
           />
@@ -232,7 +287,7 @@ async function deleteItem(item: Row) {
         <div class="field span-2">
           <ScopeField
             v-model="form.subdivision_ids"
-            :readonly="!editable"
+            :readonly="!editable || !active"
             label="Доступ к коллекции"
           />
         </div>
@@ -260,7 +315,6 @@ async function deleteItem(item: Row) {
           <thead>
             <tr>
               <th>Название</th>
-              <th>Тип</th>
               <th>Порядок</th>
               <th class="align-right">Действия</th>
             </tr>
@@ -271,15 +325,6 @@ async function deleteItem(item: Row) {
                 {{ item.name }}
                 <div class="row-subtitle">{{ item.description || "—" }}</div>
               </td>
-              <td>
-                {{
-                  item.type === "service"
-                    ? "Сервис"
-                    : item.type === "recipe"
-                      ? "Инструкция"
-                      : "Информация"
-                }}
-              </td>
               <td>{{ item.position }}</td>
               <td class="align-right">
                 <div class="page-actions" style="justify-content: flex-end">
@@ -288,12 +333,11 @@ async function deleteItem(item: Row) {
                     class="link small"
                     @click="editItem(item)"
                   >
-                    {{ editable ? "Изменить" : "Открыть" }}</button
+                    {{ editable && active ? "Изменить" : "Открыть" }}</button
                   ><button
-                    class="link small"
-                    style="color: var(--negative)"
+                    v-if="editable && active"
+                    class="link small danger-text"
                     type="button"
-                    v-if="editable"
                     @click="deleteItem(item)"
                   >
                     Удалить
@@ -305,10 +349,17 @@ async function deleteItem(item: Row) {
         </table>
       </div></template
     >
+    <div v-else class="notice-box" style="margin-top: 20px">
+      Сохраните коллекцию, чтобы добавить материалы.
+    </div>
   </form>
-  <div v-if="itemOpen" class="side-panel" @click.self="itemOpen = false">
+  <div
+    v-if="itemOpen"
+    class="side-panel"
+    @click.self="!uploading && (itemOpen = false)"
+  >
     <section
-      class="side-panel-content"
+      class="side-panel-content wide-panel"
       role="dialog"
       aria-modal="true"
       aria-label="Материал справочника"
@@ -317,116 +368,189 @@ async function deleteItem(item: Row) {
         <div>
           <h1>
             {{
-              !editable
+              !editable || !active
                 ? "Материал справочника"
                 : itemForm.id
                   ? "Изменить материал"
                   : "Новый материал"
             }}
           </h1>
-          <p class="muted">Инструкция для команды</p>
+          <p class="muted">Содержание и файлы для команды</p>
         </div>
-        <button
-          class="icon-button"
-          aria-label="Закрыть"
-          @click="itemOpen = false"
-        >
-          ×
-        </button>
+        <div class="page-actions">
+          <button
+            class="button small"
+            type="button"
+            :disabled="uploading"
+            @click="previewOpen = true"
+          >
+            Предпросмотр</button
+          ><button
+            class="icon-button"
+            type="button"
+            :disabled="uploading"
+            aria-label="Закрыть"
+            @click="itemOpen = false"
+          >
+            ×
+          </button>
+        </div>
       </div>
       <div v-if="error" class="error-box" role="alert">{{ error }}</div>
       <form id="knowledge-item-form" @submit.prevent="saveItem">
-        <fieldset class="editor-fieldset" :disabled="!editable">
-          <div class="field-grid">
-            <div class="field">
-              <label
-                >Название<input v-model="itemForm.name" class="input" required
-              /></label>
-            </div>
-            <div class="field">
-              <label
-                >Тип<select v-model="itemForm.type">
-                  <option value="service">Сервис</option>
-                  <option v-if="itemForm.type === 'recipe'" value="recipe">
-                    Инструкция
-                  </option>
-                  <option value="information">Информация</option>
-                </select></label
-              >
-            </div>
-            <div class="field span-2">
-              <label
-                >Описание<input v-model="itemForm.description" class="input"
-              /></label>
-            </div>
-            <div class="field span-2">
-              <label
-                >Указания<textarea v-model="itemForm.instructions"></textarea>
-              </label>
-            </div>
-            <div class="field span-2">
-              <label for="material-text">Текст материала</label
-              ><textarea
-                id="material-text"
-                v-model="itemForm.text"
-                class="content-text"
-                rows="8"
-                required
-                placeholder="Текст с абзацами и переносами строк"
-              ></textarea>
-            </div>
-            <div class="field span-2">
-              <span>Шаги / пункты</span>
-              <div
-                v-for="(_, index) in itemForm.steps"
-                :key="index"
-                class="content-list-row"
-              >
-                <span class="muted">{{ index + 1 }}.</span
-                ><input
-                  v-model="itemForm.steps[index]"
-                  class="input"
-                  :aria-label="`Шаг ${index + 1}`"
-                /><button
-                  class="icon-button"
-                  type="button"
-                  aria-label="Удалить шаг"
-                  v-if="editable"
-                  @click="itemForm.steps.splice(index, 1)"
-                >
-                  ×
-                </button>
-              </div>
-              <button
-                class="button small"
+        <div class="field-grid">
+          <div class="field span-2">
+            <label for="material-name">Название</label
+            ><input
+              id="material-name"
+              v-model="itemForm.name"
+              :disabled="!editable || !active"
+              class="input"
+              required
+              maxlength="100"
+            />
+          </div>
+          <div class="field span-2">
+            <MarkdownEditor
+              id="material-description"
+              v-model="itemForm.description"
+              label="Описание"
+              :readonly="!editable || !active"
+              :rows="2"
+              compact
+            />
+          </div>
+          <div class="field span-2">
+            <MarkdownEditor
+              id="material-text"
+              v-model="itemForm.text"
+              label="Содержание"
+              :readonly="!editable || !active"
+              :rows="8"
+              :required="needsText"
+            />
+          </div>
+          <div class="field span-2">
+            <MarkdownEditor
+              id="material-instructions"
+              v-model="itemForm.instructions"
+              label="Дополнительные указания"
+              :readonly="!editable || !active"
+              :rows="3"
+              compact
+            />
+          </div>
+          <div class="field span-2">
+            <span>Пункты / шаги</span>
+            <div
+              v-for="(_, index) in itemForm.steps"
+              :key="index"
+              class="content-list-row markdown-list-row"
+            >
+              <span class="muted">{{ index + 1 }}.</span
+              ><MarkdownEditor
+                :id="`material-step-${index}`"
+                v-model="itemForm.steps[index]"
+                :label="`Шаг ${index + 1}`"
+                :readonly="!editable || !active"
+                :rows="2"
+                compact
+              /><button
+                v-if="editable && active"
+                class="icon-button"
                 type="button"
-                style="align-self: flex-start"
-                v-if="editable"
-                @click="itemForm.steps.push('')"
+                :aria-label="`Удалить шаг ${index + 1}`"
+                @click="itemForm.steps.splice(index, 1)"
               >
-                Добавить шаг
+                ×
               </button>
             </div>
-            <div class="field">
-              <label
-                >Позиция<input
-                  v-model.number="itemForm.position"
-                  class="input"
-                  type="number"
-                  min="1"
-                  required
-              /></label>
-            </div>
+            <button
+              v-if="editable && active"
+              class="button small"
+              type="button"
+              style="align-self: flex-start"
+              @click="itemForm.steps.push('')"
+            >
+              Добавить шаг
+            </button>
           </div>
-        </fieldset>
+          <div class="field span-2">
+            <span>Файлы</span>
+            <div class="material-attachments">
+              <div
+                v-for="(attachment, index) in itemForm.attachments"
+                :key="attachment.media_asset_id || index"
+                class="material-attachment"
+              >
+                <div class="material-attachment-head">
+                  <strong>{{ attachment.title || "Файл" }}</strong
+                  ><button
+                    v-if="editable && active"
+                    class="text-button danger-text"
+                    type="button"
+                    @click="itemForm.attachments.splice(index, 1)"
+                  >
+                    Убрать из материала
+                  </button>
+                </div>
+                <MediaPreview
+                  :asset-id="attachment.media_asset_id || attachment.id"
+                  :url="attachment.url"
+                  :kind="attachment.kind || 'file'"
+                  :title="attachment.title"
+                />
+              </div>
+            </div>
+            <UploadField
+              v-if="editable && active"
+              :key="uploadKey"
+              v-model="pendingUpload"
+              kind="auto"
+              label="Добавить файл"
+              :subdivision-ids="form.subdivision_ids"
+              @uploaded="attach"
+              @busy="uploading = $event"
+            /><span v-else-if="!itemForm.attachments.length" class="muted small"
+              >Файлов нет.</span
+            >
+          </div>
+          <div class="field">
+            <label for="material-position">Позиция</label
+            ><input
+              id="material-position"
+              v-model.number="itemForm.position"
+              :disabled="!editable || !active"
+              class="input"
+              type="number"
+              min="1"
+              required
+            />
+          </div>
+        </div>
         <div class="form-actions">
-          <button v-if="editable" class="button primary" :disabled="saving">
-            Сохранить материал</button
-          ><button type="button" class="button" @click="itemOpen = false">
-            Отмена
+          <button
+            v-if="editable && active"
+            class="button primary"
+            :disabled="saving || uploading"
+          >
+            {{ saving ? "Сохраняем…" : "Сохранить материал" }}</button
+          ><button
+            type="button"
+            class="button"
+            :disabled="uploading"
+            @click="itemOpen = false"
+          >
+            {{ editable && active ? "Отмена" : "Закрыть" }}
           </button>
         </div>
       </form>
     </section>
   </div>
+  <LearningPreview
+    v-if="previewOpen"
+    kind="collection"
+    :value="previewValue"
+    @close="previewOpen = false"
+  />
 </template>

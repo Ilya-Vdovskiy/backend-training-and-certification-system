@@ -58,5 +58,36 @@ func (h *Handler) Impersonate(w http.ResponseWriter, r *http.Request) {
 		adminapi.Error(w, 503, "could not record platform access")
 		return
 	}
+	if r.Header.Get("Authorization") == "" {
+		if original, ok := h.CookieToken(r); ok {
+			h.setCookie(w, PlatformCookie, original, h.ttl)
+			h.setCookie(w, SessionCookie, token, ttl)
+			adminapi.JSON(w, 200, map[string]any{"expires_in": int64(ttl.Seconds())})
+			return
+		}
+	}
 	adminapi.JSON(w, 200, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": int64(ttl.Seconds())})
+}
+
+// ReturnToPlatform restores the original verified operator session without exposing it to JavaScript.
+func (h *Handler) ReturnToPlatform(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "" || !h.CheckCSRF(r) {
+		adminapi.Error(w, http.StatusForbidden, "browser session required")
+		return
+	}
+	original, err := r.Cookie(h.cookieName(PlatformCookie))
+	if err != nil || original.Value == "" {
+		adminapi.Error(w, http.StatusUnauthorized, "original session unavailable")
+		return
+	}
+	operator, err := h.VerifyToken(r.Context(), original.Value)
+	if err != nil || operator.Role != "super_admin" || operator.ActorID != uuid.Nil {
+		h.clearCookie(w, SessionCookie)
+		h.clearCookie(w, PlatformCookie)
+		adminapi.Error(w, http.StatusUnauthorized, "original session expired")
+		return
+	}
+	h.setCookie(w, SessionCookie, original.Value, h.ttl)
+	h.clearCookie(w, PlatformCookie)
+	w.WriteHeader(http.StatusNoContent)
 }

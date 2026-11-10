@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import ReportFilters from "../components/ReportFilters.vue";
 import { request, query, type Row, type List } from "../api";
+import { usePreferences } from "../preferences";
 const loading = ref(true),
   resultsLoading = ref(false),
   error = ref(""),
@@ -10,16 +11,17 @@ const loading = ref(true),
     daily_activity: [],
   }),
   results = ref<Row[]>([]),
-  total = ref(0),
-  offset = ref(0),
-  tab = ref<"activity" | "results">("activity");
-const filters = reactive({
+  total = ref(0);
+const { offset, tab, ...savedFilters } = usePreferences("analytics", {
+  offset: 0,
+  tab: "activity",
   user_id: "",
   subdivision_id: "",
   course_id: "",
   from: "",
   to: "",
 });
+const filters = reactive(savedFilters);
 const maxValue = computed(() =>
   Math.max(
     1,
@@ -79,7 +81,10 @@ function date(value: string) {
       }).format(new Date(value))
     : "—";
 }
-onMounted(load);
+onMounted(() => {
+  load();
+  if (tab.value === "results") loadResults();
+});
 </script>
 <template>
   <div class="page-head">

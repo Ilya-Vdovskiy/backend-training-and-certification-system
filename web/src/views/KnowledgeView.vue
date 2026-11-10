@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onMounted, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { canEditResource, request, rows, type Row, type List } from "../api";
+import ActionMenu from "../components/ActionMenu.vue";
+import { usePreferences } from "../preferences";
 const items = ref<Row[]>([]),
   loading = ref(true),
-  error = ref(""),
-  offset = ref(0);
+  error = ref("");
+const { status, offset } = usePreferences("knowledge", {
+  status: "active",
+  offset: 0,
+});
 const size = 50;
 async function load() {
   loading.value = true;
@@ -13,7 +18,7 @@ async function load() {
   try {
     items.value = rows(
       await request<List>(
-        `/admin/collections?limit=${size}&offset=${offset.value}`,
+        `/admin/collections?limit=${size}&offset=${offset.value}&status=${status.value}`,
       ),
     );
   } catch (cause) {
@@ -23,15 +28,27 @@ async function load() {
   }
 }
 async function archive(item: Row) {
-  if (!confirm(`Архивировать коллекцию «${item.title}»?`)) return;
+  if (
+    !confirm(
+      `${item.is_active ? "Архивировать" : "Восстановить"} коллекцию «${item.title}»?`,
+    )
+  )
+    return;
   try {
-    await request(`/admin/collections/${item.id}/archive`, { method: "POST" });
+    await request(
+      `/admin/collections/${item.id}/${item.is_active ? "archive" : "restore"}`,
+      { method: "POST" },
+    );
     await load();
   } catch (cause) {
     error.value = (cause as Error).message;
   }
 }
 onMounted(load);
+watch(status, () => {
+  offset.value = 0;
+  load();
+});
 function changePage(direction: number) {
   offset.value = Math.max(0, offset.value + direction * size);
   load();
@@ -46,6 +63,21 @@ function changePage(direction: number) {
     <RouterLink to="/knowledge/new" class="button primary"
       >Новая коллекция</RouterLink
     >
+  </div>
+  <div class="tabs" aria-label="Состояние коллекций">
+    <button
+      v-for="tab in [
+        { key: 'active', label: 'Действующие' },
+        { key: 'archived', label: 'Архив' },
+        { key: 'all', label: 'Все' },
+      ]"
+      :key="tab.key"
+      class="tab"
+      :class="{ active: status === tab.key }"
+      @click="status = tab.key"
+    >
+      {{ tab.label }}
+    </button>
   </div>
   <div v-if="error" class="error-box" role="alert">
     {{ error }} <button class="link" @click="load">Повторить</button>
@@ -88,18 +120,18 @@ function changePage(direction: number) {
             >
           </td>
           <td class="align-right">
-            <div class="page-actions" style="justify-content: flex-end">
+            <ActionMenu :label="`Действия: ${item.title}`">
               <RouterLink :to="`/knowledge/${item.id}`" class="link small"
                 >Открыть</RouterLink
               ><button
-                v-if="canEditResource(item.subdivision_ids) && item.is_active"
+                v-if="canEditResource(item.subdivision_ids)"
                 class="link small"
                 style="color: var(--negative)"
                 @click="archive(item)"
               >
-                Архив
+                {{ item.is_active ? "В архив" : "Восстановить" }}
               </button>
-            </div>
+            </ActionMenu>
           </td>
         </tr>
       </tbody>

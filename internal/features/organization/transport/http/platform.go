@@ -88,15 +88,13 @@ func (h *Handler) platformCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Organization    input             `json:"organization"`
-		Owner           initialOwnerInput `json:"owner"`
-		SubdivisionName string            `json:"subdivision_name"`
+		Organization input             `json:"organization"`
+		Owner        initialOwnerInput `json:"owner"`
 	}
 	if decode(r, &body) != nil {
 		fail(w, 400)
 		return
 	}
-	body.Owner.SubdivisionName = body.SubdivisionName
 	if body.Organization.PhoneNumber != nil && strings.TrimSpace(*body.Organization.PhoneNumber) == "" {
 		body.Organization.PhoneNumber = nil
 	}
@@ -123,13 +121,9 @@ func (h *Handler) platformCreate(w http.ResponseWriter, r *http.Request) {
 		platformError(w, err)
 		return
 	}
-	var sub, user uuid.UUID
-	if err = tx.QueryRow(ctx, `INSERT INTO lmsapp.subdivisions(organization_id,name) VALUES($1,$2) RETURNING id`, o.ID, body.Owner.SubdivisionName).Scan(&sub); err != nil {
-		platformError(w, err)
-		return
-	}
+	var user uuid.UUID
 	owner := body.Owner
-	if err = tx.QueryRow(ctx, `INSERT INTO lmsapp.users(organization_id,subdivision_id,last_name,first_name,role,status,position,email) VALUES($1,$2,$3,$4,'owner','active','Руководитель',$5) RETURNING id`, o.ID, sub, owner.LastName, owner.FirstName, owner.Email).Scan(&user); err != nil {
+	if err = tx.QueryRow(ctx, `INSERT INTO lmsapp.users(organization_id,last_name,first_name,role,status,position,email) VALUES($1,$2,$3,'owner','active','Руководитель',$4) RETURNING id`, o.ID, owner.LastName, owner.FirstName, owner.Email).Scan(&user); err != nil {
 		platformError(w, err)
 		return
 	}
@@ -155,4 +149,52 @@ func platformError(w http.ResponseWriter, err error) {
 	} else {
 		fail(w, 503)
 	}
+}
+
+// platformRestore re-enables a historical organization without changing any
+// individual account, department, resource or training record.
+func (h *Handler) platformRestore(w http.ResponseWriter, r *http.Request) {
+	p, ok := platformPrincipal(r)
+	if !ok {
+		fail(w, http.StatusForbidden)
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil || id == uuid.Nil {
+		fail(w, http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := h.context(r)
+	defer cancel()
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		platformError(w, err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	restored, err := scan(tx.QueryRow(ctx, `UPDATE lmsapp.organizations SET is_active=true,archived_at=NULL WHERE id=$1 AND (NOT is_active OR archived_at IS NOT NULL) RETURNING `+columns, id))
+	if errors.Is(err, pool.ErrNoRows) {
+		var exists bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.organizations WHERE id=$1)`, id).Scan(&exists); err != nil {
+			platformError(w, err)
+		} else if exists {
+			fail(w, http.StatusConflict)
+		} else {
+			fail(w, http.StatusNotFound)
+		}
+		return
+	}
+	if err != nil {
+		platformError(w, err)
+		return
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO lmsapp.platform_audit_events(actor_id,organization_id,action) VALUES($1,$2,'restore_organization')`, p.UserID, id); err != nil {
+		platformError(w, err)
+		return
+	}
+	if err = tx.Commit(ctx); err != nil {
+		platformError(w, err)
+		return
+	}
+	write(w, http.StatusOK, restored)
 }

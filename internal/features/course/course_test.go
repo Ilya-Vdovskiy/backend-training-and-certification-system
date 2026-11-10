@@ -87,3 +87,32 @@ func TestTypedBlockContent(t *testing.T) {
 		}
 	}
 }
+
+func TestAutomaticCourseScopeRetainsDepartmentBoundary(t *testing.T) {
+	a, b := uuid.New(), uuid.New()
+	p := coreauth.Principal{Role: "admin", SubdivisionIDs: []uuid.UUID{a, b}}
+	scope := automaticCourseScope(p)
+	if len(scope) != 2 || !resourcescope.CanWrite(p, scope) {
+		t.Fatal("department scope not inferred")
+	}
+	scope[0] = uuid.New()
+	if p.SubdivisionIDs[0] != a {
+		t.Fatal("scope slice aliases principal")
+	}
+	if len(automaticCourseScope(coreauth.Principal{Role: "owner"})) != 0 {
+		t.Fatal("owner course not organization-wide")
+	}
+	if resourcescope.CanWrite(coreauth.Principal{Role: "admin"}, automaticCourseScope(coreauth.Principal{Role: "admin"})) {
+		t.Fatal("unassigned administrator gained global course")
+	}
+}
+func TestCourseArchiveFilters(t *testing.T) {
+	for _, raw := range []string{"", "active", "draft", "published", "archived", "all"} {
+		if _, ok := courseListStatus(raw); !ok {
+			t.Fatalf("valid status rejected:%s", raw)
+		}
+	}
+	if _, ok := courseListStatus("deleted"); ok {
+		t.Fatal("invalid status accepted")
+	}
+}

@@ -71,7 +71,7 @@ type ItemInput struct {
 }
 
 func (v ItemInput) Validate() error {
-	if v.Type != "recipe" && v.Type != "service" && v.Type != "information" {
+	if v.Type != "" && v.Type != "recipe" && v.Type != "service" && v.Type != "information" {
 		return fmt.Errorf("type must be recipe, service or information: %w", errInvalid)
 	}
 	if n := utf8.RuneCountInString(strings.TrimSpace(v.Name)); n < 1 || n > 100 {
@@ -112,6 +112,7 @@ func (h *Handler) Routes() []server.Route {
 		{Method: http.MethodPut, Path: "/admin/collections/{id}", Handler: h.updateCollection},
 		{Method: http.MethodDelete, Path: "/admin/collections/{id}", Handler: h.archiveCollection},
 		{Method: http.MethodPost, Path: "/admin/collections/{id}/archive", Handler: h.archiveCollection},
+		{Method: http.MethodPost, Path: "/admin/collections/{id}/restore", Handler: h.restoreCollection},
 		{Method: http.MethodGet, Path: "/admin/collections/{id}/items", Handler: h.listItems},
 		{Method: http.MethodPost, Path: "/admin/collections/{id}/items", Handler: h.createItem},
 		{Method: http.MethodGet, Path: "/admin/collections/{id}/items/{item_id}", Handler: h.getItem},

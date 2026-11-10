@@ -15,12 +15,11 @@ import (
 var initialLoginPattern = regexp.MustCompile(`^[a-zA-Z0-9_.@+-]{3,100}$`)
 
 type initialOwnerInput struct {
-	FirstName       string `json:"first_name"`
-	LastName        string `json:"last_name"`
-	Email           string `json:"email"`
-	Login           string `json:"login"`
-	Password        string `json:"password"`
-	SubdivisionName string `json:"subdivision_name"`
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Email     string `json:"email"`
+	Login     string `json:"login"`
+	Password  string `json:"password"`
 }
 
 func (in *initialOwnerInput) normalizeAndValidate() bool {
@@ -28,19 +27,14 @@ func (in *initialOwnerInput) normalizeAndValidate() bool {
 	in.LastName = strings.TrimSpace(in.LastName)
 	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
 	in.Login = strings.ToLower(strings.TrimSpace(in.Login))
-	in.SubdivisionName = strings.TrimSpace(in.SubdivisionName)
-	if in.SubdivisionName == "" {
-		in.SubdivisionName = "Main"
-	}
+
 	if n := len([]rune(in.FirstName)); n < 1 || n > 50 {
 		return false
 	}
 	if n := len([]rune(in.LastName)); n < 1 || n > 50 {
 		return false
 	}
-	if n := len([]rune(in.SubdivisionName)); n < 1 || n > 50 {
-		return false
-	}
+
 	if len(in.Password) < 12 || len(in.Password) > 72 || !initialLoginPattern.MatchString(in.Login) || len(in.Email) > 100 {
 		return false
 	}
@@ -100,21 +94,8 @@ func (h *Handler) initialOwner(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict)
 		return
 	}
-	var subdivisionID uuid.UUID
-	err = tx.QueryRow(ctx, `SELECT id FROM lmsapp.subdivisions WHERE organization_id=$1 AND is_active=true AND archived_at IS NULL ORDER BY name,id LIMIT 1`, id).Scan(&subdivisionID)
-	if errors.Is(err, core_postgres_pool.ErrNoRows) {
-		err = tx.QueryRow(ctx, `INSERT INTO lmsapp.subdivisions(organization_id,name) VALUES($1,$2) RETURNING id`, id, in.SubdivisionName).Scan(&subdivisionID)
-	}
-	if err != nil {
-		if conflict(err) {
-			fail(w, http.StatusConflict)
-		} else {
-			fail(w, http.StatusInternalServerError)
-		}
-		return
-	}
 	var userID uuid.UUID
-	err = tx.QueryRow(ctx, `INSERT INTO lmsapp.users(organization_id,subdivision_id,last_name,first_name,role,status,position,email) VALUES($1,$2,$3,$4,'owner','active','Руководитель',$5) RETURNING id`, id, subdivisionID, in.LastName, in.FirstName, in.Email).Scan(&userID)
+	err = tx.QueryRow(ctx, `INSERT INTO lmsapp.users(organization_id,last_name,first_name,role,status,position,email) VALUES($1,$2,$3,'owner','active','Руководитель',$4) RETURNING id`, id, in.LastName, in.FirstName, in.Email).Scan(&userID)
 	if err != nil {
 		if conflict(err) {
 			fail(w, http.StatusConflict)
@@ -140,5 +121,5 @@ func (h *Handler) initialOwner(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError)
 		return
 	}
-	write(w, http.StatusCreated, map[string]any{"id": userID, "organization_id": id, "subdivision_id": subdivisionID, "email": in.Email, "role": "owner"})
+	write(w, http.StatusCreated, map[string]any{"id": userID, "organization_id": id, "subdivision_id": nil, "email": in.Email, "role": "owner"})
 }

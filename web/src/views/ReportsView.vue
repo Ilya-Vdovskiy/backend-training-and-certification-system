@@ -2,16 +2,18 @@
 import { onMounted, reactive, ref } from "vue";
 import ReportFilters from "../components/ReportFilters.vue";
 import { request, downloadReport, query, type Row, type List } from "../api";
-const filters = reactive({
+import { usePreferences } from "../preferences";
+const { offset, ...savedFilters } = usePreferences("reports", {
+  offset: 0,
   user_id: "",
   subdivision_id: "",
   course_id: "",
   from: "",
   to: "",
 });
+const filters = reactive(savedFilters);
 const items = ref<Row[]>([]),
   total = ref(0),
-  offset = ref(0),
   loading = ref(true),
   exporting = ref(false),
   error = ref("");

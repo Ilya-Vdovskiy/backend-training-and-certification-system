@@ -11,6 +11,7 @@ import (
 	core_http_server "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/transport/http/server"
 	core_http_types "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/transport/http/types"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/adminapi"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
 	core_postgres_pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -26,6 +27,7 @@ func (h *Handler) Routes() []core_http_server.Route {
 		{Method: http.MethodGet, Path: "/admin/subdivisions/{id}", Handler: h.Get},
 		{Method: http.MethodPatch, Path: "/admin/subdivisions/{id}", Handler: h.Patch},
 		{Method: http.MethodDelete, Path: "/admin/subdivisions/{id}", Handler: h.Delete},
+		{Method: http.MethodPost, Path: "/admin/subdivisions/{id}/restore", Handler: h.Restore},
 	}
 }
 
@@ -99,9 +101,14 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		adminapi.Error(w, http.StatusBadRequest, "invalid pagination")
 		return
 	}
+	status, valid := resourcescope.ArchiveStatus(r.URL.Query().Get("status"))
+	if !valid {
+		adminapi.Error(w, 400, "invalid status")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	rows, err := h.pool.Query(ctx, `SELECT `+columns+` FROM lmsapp.subdivisions WHERE organization_id=$1 AND archived_at IS NULL AND ($4::uuid[] IS NULL OR id=ANY($4::uuid[])) ORDER BY name,id LIMIT $2 OFFSET $3`, p.OrganizationID, limit, offset, p.ScopeIDs())
+	rows, err := h.pool.Query(ctx, `SELECT `+columns+` FROM lmsapp.subdivisions WHERE organization_id=$1 AND ($5='all' OR ($5='archived')=(archived_at IS NOT NULL)) AND ($4::uuid[] IS NULL OR id=ANY($4::uuid[])) ORDER BY name,id LIMIT $2 OFFSET $3`, p.OrganizationID, limit, offset, p.ScopeIDs(), status)
 	if err != nil {
 		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
 		return
@@ -135,7 +142,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	s, err := scan(h.pool.QueryRow(ctx, `SELECT `+columns+` FROM lmsapp.subdivisions WHERE id=$1 AND organization_id=$2 AND archived_at IS NULL AND ($3::uuid[] IS NULL OR id=ANY($3::uuid[]))`, id, p.OrganizationID, p.ScopeIDs()))
+	s, err := scan(h.pool.QueryRow(ctx, `SELECT `+columns+` FROM lmsapp.subdivisions WHERE id=$1 AND organization_id=$2 AND ($3::uuid[] IS NULL OR id=ANY($3::uuid[]))`, id, p.OrganizationID, p.ScopeIDs()))
 	if errors.Is(err, core_postgres_pool.ErrNoRows) {
 		adminapi.Error(w, http.StatusNotFound, "subdivision not found")
 		return
@@ -200,7 +207,7 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
 	// Keep active users attached to an active subdivision.
-	tag, err := h.pool.Exec(ctx, `UPDATE lmsapp.subdivisions s SET is_active=false,archived_at=now() WHERE s.id=$1 AND s.organization_id=$2 AND s.archived_at IS NULL AND NOT EXISTS(SELECT 1 FROM lmsapp.users u WHERE u.subdivision_id=s.id AND u.organization_id=$2 AND u.archived_at IS NULL) AND NOT EXISTS(SELECT 1 FROM lmsapp.admin_subdivisions a WHERE a.organization_id=$2 AND a.subdivision_id=s.id)`, id, p.OrganizationID)
+	tag, err := h.pool.Exec(ctx, `UPDATE lmsapp.subdivisions s SET is_active=false,archived_at=now() WHERE s.id=$1 AND s.organization_id=$2 AND s.archived_at IS NULL AND NOT EXISTS(SELECT 1 FROM lmsapp.users u WHERE u.subdivision_id=s.id AND u.organization_id=$2 AND u.archived_at IS NULL) AND NOT EXISTS(SELECT 1 FROM lmsapp.admin_subdivisions a JOIN lmsapp.users u ON u.id=a.user_id AND u.organization_id=a.organization_id WHERE a.organization_id=$2 AND a.subdivision_id=s.id AND u.archived_at IS NULL)`, id, p.OrganizationID)
 	if err != nil {
 		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
 		return
@@ -210,4 +217,29 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) Restore(w http.ResponseWriter, r *http.Request) {
+	p, ok := adminapi.Principal(r)
+	if !ok || !canWrite(p) {
+		adminapi.Error(w, 403, "forbidden")
+		return
+	}
+	id, err := adminapi.ID(r)
+	if err != nil || id == uuid.Nil {
+		adminapi.Error(w, 400, "invalid id")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
+	defer cancel()
+	item, err := scan(h.pool.QueryRow(ctx, `UPDATE lmsapp.subdivisions SET is_active=true,archived_at=NULL WHERE organization_id=$1 AND id=$2 AND archived_at IS NOT NULL RETURNING `+columns, p.OrganizationID, id))
+	if errors.Is(err, core_postgres_pool.ErrNoRows) {
+		adminapi.Error(w, 404, "archived subdivision not found")
+		return
+	}
+	if err != nil {
+		adminapi.Error(w, dbStatus(err), "could not restore subdivision")
+		return
+	}
+	adminapi.JSON(w, 200, item)
 }

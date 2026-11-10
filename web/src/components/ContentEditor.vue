@@ -2,6 +2,7 @@
 import { ref } from "vue";
 import { contentTypes, type ContentBlock } from "../content";
 import UploadField from "./UploadField.vue";
+import MarkdownEditor from "./MarkdownEditor.vue";
 const props = withDefaults(
   defineProps<{
     block: ContentBlock;
@@ -55,18 +56,22 @@ function changeType() {
           :readonly="readonly"
           required
           :subdivision-ids="subdivisionIds"
-          @uploaded="block.media_asset_id = $event.id"
+          @uploaded="
+            block.media_asset_id = $event.id;
+            block.original.title = $event.title;
+          "
           @busy="setBusy"
         />
       </div>
       <div class="field span-2">
-        <label :for="`${id}-caption`">Подпись</label
-        ><input
+        <MarkdownEditor
           :id="`${id}-caption`"
           v-model="block.caption"
-          :disabled="readonly"
-          class="input"
-          maxlength="500"
+          label="Подпись"
+          :readonly="readonly"
+          :rows="2"
+          compact
+          :maxlength="500"
         /></div
     ></template>
     <div
@@ -81,17 +86,18 @@ function changeType() {
         <div
           v-for="(_, index) in block.items"
           :key="index"
-          class="content-list-row"
+          class="content-list-row markdown-list-row"
         >
           <span class="muted" aria-hidden="true">{{
             block.type === "list" ? `${index + 1}.` : "□"
           }}</span
-          ><input
+          ><MarkdownEditor
+            :id="`${id}-item-${index}`"
             v-model="block.items[index]"
-            :disabled="readonly"
-            class="input"
-            :aria-label="`Пункт ${index + 1}`"
-            placeholder="Текст пункта"
+            :label="`Пункт ${index + 1}`"
+            :readonly="readonly"
+            :rows="2"
+            compact
             required
           /><button
             v-if="!readonly"
@@ -117,31 +123,30 @@ function changeType() {
     </div>
     <template v-else
       ><div v-if="block.type === 'warning'" class="field span-2">
-        <label :for="`${id}-heading`">Заголовок предупреждения</label
-        ><input
+        <MarkdownEditor
           :id="`${id}-heading`"
           v-model="block.heading"
-          :disabled="readonly"
-          class="input"
+          label="Заголовок предупреждения"
+          :readonly="readonly"
+          :rows="2"
+          compact
         />
       </div>
       <div class="field span-2">
-        <label :for="`${id}-text`">{{
-          block.type === "quote"
-            ? "Текст цитаты"
-            : block.type === "warning"
-              ? "Важная информация"
-              : "Текст"
-        }}</label
-        ><textarea
+        <MarkdownEditor
           :id="`${id}-text`"
           v-model="block.text"
-          :disabled="readonly"
-          class="content-text"
-          rows="8"
-          placeholder="Пишите обычный текст. Абзацы и переносы строк сохранятся."
+          :label="
+            block.type === 'quote'
+              ? 'Текст цитаты'
+              : block.type === 'warning'
+                ? 'Важная информация'
+                : 'Текст'
+          "
+          :readonly="readonly"
+          :rows="8"
           required
-        ></textarea>
+        />
       </div>
       <div v-if="block.type === 'quote'" class="field span-2">
         <label :for="`${id}-author`">Автор / источник</label

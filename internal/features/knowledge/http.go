@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/adminapi"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
 	"github.com/google/uuid"
 )
 
@@ -30,6 +31,9 @@ func decodeItem(w http.ResponseWriter, r *http.Request) (ItemInput, bool) {
 		adminapi.Error(w, 400, "invalid JSON body")
 		return input, false
 	}
+	if input.Type == "" {
+		input.Type = "information"
+	}
 	if err := input.Validate(); err != nil {
 		adminapi.Error(w, 400, err.Error())
 		return input, false
@@ -47,9 +51,14 @@ func (h *Handler) listCollections(w http.ResponseWriter, r *http.Request) {
 		adminapi.Error(w, 400, "invalid pagination")
 		return
 	}
+	status, valid := resourcescope.ArchiveStatus(r.URL.Query().Get("status"))
+	if !valid {
+		adminapi.Error(w, 400, "invalid status")
+		return
+	}
 	ctx, cancel := requestContext(r)
 	defer cancel()
-	items, err := h.listCollectionRows(ctx, p, limit, offset)
+	items, err := h.listCollectionRows(ctx, p, limit, offset, status)
 	if err != nil {
 		databaseError(w, err)
 		return
@@ -246,4 +255,23 @@ func (h *Handler) deleteItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) restoreCollection(w http.ResponseWriter, r *http.Request) {
+	p, ok := principal(w, r)
+	if !ok {
+		return
+	}
+	id, ok := collectionID(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := requestContext(r)
+	defer cancel()
+	item, err := h.restoreCollectionRow(ctx, p, id)
+	if err != nil {
+		databaseError(w, err)
+		return
+	}
+	adminapi.JSON(w, 200, item)
 }

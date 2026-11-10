@@ -1,6 +1,7 @@
 package exam
 
 import (
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
 	"net/http"
 	"strconv"
 
@@ -38,9 +39,14 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		courseID = &id
 	}
+	status, valid := resourcescope.ArchiveStatus(r.URL.Query().Get("status"))
+	if !valid {
+		writeError(w, 400, "invalid status")
+		return
+	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	items, err := h.listRows(ctx, p, courseID, limit, offset)
+	items, err := h.listRows(ctx, p, courseID, limit, offset, status)
 	if err != nil {
 		respondDB(w, err)
 		return

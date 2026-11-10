@@ -14,8 +14,8 @@ import {
   type List,
 } from "../api";
 import { validateForm } from "../forms";
-import UploadField from "../components/UploadField.vue";
-import ProtectedImage from "../components/ProtectedImage.vue";
+import ActionMenu from "../components/ActionMenu.vue";
+import { usePreferences } from "../preferences";
 import ScopeField from "../components/ScopeField.vue";
 const router = useRouter();
 const props = defineProps<{ kind: "users" | "subdivisions" }>();
@@ -24,15 +24,22 @@ const list = ref<Row[]>([]),
   subdivisions = ref<Row[]>([]),
   loading = ref(true),
   saving = ref(false),
-  uploading = ref(false),
   error = ref(""),
   formError = ref(""),
-  success = ref(""),
-  offset = ref(0),
-  search = ref(""),
-  roleFilter = ref(""),
-  statusFilter = ref(""),
-  subdivisionFilter = ref("");
+  success = ref("");
+const {
+  offset,
+  search,
+  role: roleFilter,
+  status: statusFilter,
+  subdivision: subdivisionFilter,
+} = usePreferences(`records:${props.kind}`, {
+  offset: 0,
+  search: "",
+  role: "",
+  status: props.kind === "users" ? "" : "active",
+  subdivision: "",
+});
 const drawer = ref<"create" | "edit" | "credentials" | null>(null),
   selected = ref<Row | null>(null),
   expanded = ref<string[]>([]),
@@ -85,7 +92,9 @@ function toggle(id: string) {
     ? expanded.value.filter((value) => value !== id)
     : [...expanded.value, id];
 }
+let loadVersion = 0;
 async function load() {
+  const current = ++loadVersion;
   loading.value = true;
   error.value = "";
   try {
@@ -99,19 +108,24 @@ async function load() {
             status: statusFilter.value,
             subdivision_id: subdivisionFilter.value,
           }
-        : { limit: 50, offset: offset.value };
+        : {
+            limit: 50,
+            offset: offset.value,
+            status: statusFilter.value || "active",
+          };
     const [data, subs] = await Promise.all([
       request<List | Row[]>(`/admin/${props.kind}${query(params)}`),
       props.kind === "users"
-        ? allRows("/admin/subdivisions")
+        ? allRows("/admin/subdivisions?status=all")
         : Promise.resolve([]),
     ]);
+    if (current !== loadVersion) return;
     list.value = rows(data);
     subdivisions.value = subs;
   } catch (cause) {
-    error.value = (cause as Error).message;
+    if (current === loadVersion) error.value = (cause as Error).message;
   } finally {
-    loading.value = false;
+    if (current === loadVersion) loading.value = false;
   }
 }
 function create() {
@@ -125,7 +139,6 @@ function create() {
           status: "training",
           subdivision_id: "",
           subdivision_ids: [],
-          avatar_url: "",
           login: "",
           password: "",
         }
@@ -151,7 +164,6 @@ function edit(item: Row) {
           ["status", item.status],
           ["subdivision_id", item.subdivision_id || ""],
           ["subdivision_ids", [...(item.subdivision_ids || [])]],
-          ["avatar_url", item.avatar_url || ""],
         ])
       : { name: item.name, description: item.description || "" },
   );
@@ -181,6 +193,7 @@ async function save() {
     )
   )
     return;
+  const wasImpersonating = Boolean(session.platform);
   saving.value = true;
   formError.value = "";
   try {
@@ -190,7 +203,6 @@ async function save() {
         const value = String(form[field.name] || "").trim();
         body[field.name] = value || null;
       }
-      body.avatar_url = form.avatar_url || null;
       body.subdivision_id = form.subdivision_id;
       body.status = form.status;
       body.role = owner.value ? form.role : "employee";
@@ -209,7 +221,7 @@ async function save() {
     );
     drawer.value = null;
     if (transfer) {
-      if (session.platform) {
+      if (wasImpersonating) {
         await returnToPlatform();
         await router.replace("/platform");
       } else {
@@ -236,6 +248,23 @@ async function remove(item: Row) {
   try {
     await request(`/admin/${props.kind}/${item.id}`, { method: "DELETE" });
     success.value = "Запись перемещена в архив.";
+    await load();
+  } catch (cause) {
+    error.value = (cause as Error).message;
+  }
+}
+async function restore(item: Row) {
+  if (
+    !confirm(
+      `Восстановить ${props.kind === "users" ? "сотрудника" : "подразделение"} «${name(item)}»?`,
+    )
+  )
+    return;
+  try {
+    await request(`/admin/${props.kind}/${item.id}/restore`, {
+      method: "POST",
+    });
+    success.value = "Запись восстановлена.";
     await load();
   } catch (cause) {
     error.value = (cause as Error).message;
@@ -352,11 +381,35 @@ function page(direction: number) {
       style="max-width: 200px"
       aria-label="Подразделение"
     >
-      <option value="">Все доступные подразделения</option>
+      <option value="">Все подразделения</option>
       <option v-for="sub in subdivisions" :key="sub.id" :value="sub.id">
         {{ sub.name }}
       </option>
     </select>
+  </div>
+  <details v-if="kind === 'users'" class="status-explanation">
+    <summary>О статусах сотрудников</summary>
+    <p>
+      «Обучается» и «Отпуск» помогают учитывать состояние сотрудника и
+      фильтровать список. Роль определяет права доступа. Вход руководителей и
+      администраторов разрешён только со статусом «Активен». Архив сохраняет
+      историю и скрывает сотрудника из основного списка.
+    </p>
+  </details>
+  <div v-else class="tabs" aria-label="Состояние подразделений">
+    <button
+      v-for="tab in [
+        { key: 'active', label: 'Действующие' },
+        { key: 'archived', label: 'Архив' },
+        { key: 'all', label: 'Все' },
+      ]"
+      :key="tab.key"
+      class="tab"
+      :class="{ active: statusFilter === tab.key }"
+      @click="statusFilter = tab.key"
+    >
+      {{ tab.label }}
+    </button>
   </div>
   <div v-if="loading" class="loading">Загружаем список…</div>
   <div v-else-if="!error && !list.length" class="empty">
@@ -436,14 +489,25 @@ function page(direction: number) {
               >
             </td>
             <td class="align-right">
-              <div class="page-actions" style="justify-content: flex-end">
+              <ActionMenu
+                v-if="
+                  kind === 'users'
+                    ? canManage(item) || item.role === 'employee'
+                    : owner
+                "
+                :label="`Действия: ${name(item)}`"
+              >
                 <RouterLink
                   v-if="kind === 'users' && item.role === 'employee'"
                   :to="`/people/${item.id}/progress`"
                   class="link small"
                   >Успеваемость</RouterLink
                 ><button
-                  v-if="kind === 'users' ? canManage(item) : owner"
+                  v-if="
+                    kind === 'users'
+                      ? canManage(item) && item.status !== 'archived'
+                      : owner && item.is_active
+                  "
                   class="link small"
                   @click="edit(item)"
                 >
@@ -452,6 +516,7 @@ function page(direction: number) {
                   v-if="
                     kind === 'users' &&
                     canManage(item) &&
+                    item.status !== 'archived' &&
                     item.id !== session.user?.id
                   "
                   class="link small"
@@ -470,9 +535,21 @@ function page(direction: number) {
                   class="link small danger-text"
                   @click="remove(item)"
                 >
-                  Удалить
+                  В архив
                 </button>
-              </div>
+                <button
+                  v-if="
+                    kind === 'users'
+                      ? canManage(item) && item.status === 'archived'
+                      : owner && !item.is_active
+                  "
+                  type="button"
+                  @click="restore(item)"
+                >
+                  Восстановить
+                </button>
+              </ActionMenu>
+              <span v-else class="muted">—</span>
             </td>
           </tr>
           <tr
@@ -481,11 +558,6 @@ function page(direction: number) {
             class="detail-row"
           >
             <td colspan="5">
-              <ProtectedImage
-                v-if="item.avatar_url"
-                :value="item.avatar_url"
-                :alt="name(item)"
-              />
               <dl class="employee-details">
                 <div>
                   <dt>Полное имя</dt>
@@ -609,21 +681,14 @@ function page(direction: number) {
         @submit.prevent="save"
       >
         <div class="field-grid">
-          <template v-if="kind === 'users'"
-            ><div class="field span-2">
-              <UploadField
-                v-model="form.avatar_url"
-                kind="image"
-                label="Фото сотрудника"
-                :subdivision-ids="
-                  form.subdivision_id
-                    ? [form.subdivision_id]
-                    : owner
-                      ? []
-                      : session.user?.subdivision_ids || []
-                "
-                @busy="uploading = $event"
-              />
+          <template v-if="kind === 'users'">
+            <div
+              v-if="!subdivisions.some((sub) => sub.is_active)"
+              class="notice-box span-2"
+            >
+              Сначала
+              <RouterLink to="/subdivisions">создайте подразделение</RouterLink
+              >, чтобы добавить сотрудника.
             </div>
             <div v-for="field in fields" :key="field.name" class="field">
               <label :for="`user-${field.name}`">{{ field.label }}</label
@@ -645,7 +710,7 @@ function page(direction: number) {
               >
                 <option value="">Выберите</option>
                 <option
-                  v-for="sub in subdivisions"
+                  v-for="sub in subdivisions.filter((sub) => sub.is_active)"
                   :key="sub.id"
                   :value="sub.id"
                 >
@@ -733,7 +798,7 @@ function page(direction: number) {
           ></template>
         </div>
         <div class="form-actions">
-          <button class="button primary" :disabled="saving || uploading">
+          <button class="button primary" :disabled="saving">
             {{ saving ? "Сохраняем…" : "Сохранить" }}</button
           ><button class="button" type="button" @click="drawer = null">
             Отмена

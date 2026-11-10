@@ -18,7 +18,7 @@ import ProgressView from "./views/ProgressView.vue";
 import PlatformView from "./views/PlatformView.vue";
 import OrganizationView from "./views/OrganizationView.vue";
 import { captureInvalid, clearFieldError } from "./forms";
-import { session } from "./api";
+import { clearSession, restoreSession, session } from "./api";
 import "./install";
 import "./style.css";
 
@@ -117,24 +117,29 @@ const router = createRouter({
 });
 
 router.beforeEach((to) => {
-  if (!to.meta.public && !session.token)
+  if (!to.meta.public && !session.user)
     return { path: "/login", query: { next: to.fullPath } };
   if (
-    session.token &&
+    session.user &&
     session.user?.role === "super_admin" &&
     !to.meta.platform
   )
     return "/platform";
   if (to.meta.platform && session.user?.role !== "super_admin") return "/";
   if (to.meta.owner && session.user?.role !== "owner") return "/";
-  if (to.path === "/login" && session.token) return "/";
+  if (to.path === "/login" && session.user) return "/";
 });
 router.afterEach((to) => {
   document.title = `${String(to.meta.title || "Панель")} · Площадка`;
 });
 document.addEventListener("invalid", captureInvalid, true);
 document.addEventListener("input", clearFieldError, true);
-createApp(App).use(router).mount("#app");
+restoreSession()
+  .catch((error) => {
+    clearSession();
+    session.restoreError = (error as Error).message;
+  })
+  .finally(() => createApp(App).use(router).mount("#app"));
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("/sw.js").catch(() => {

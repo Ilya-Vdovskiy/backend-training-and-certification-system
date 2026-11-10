@@ -63,6 +63,7 @@ func (h *Handler) Routes() []core_http_server.Route {
 		core_http_server.NewRoute(http.MethodGet, "/platform/organizations", h.platformList),
 		core_http_server.NewRoute(http.MethodPost, "/platform/organizations", h.platformCreate),
 		core_http_server.NewRoute(http.MethodPost, "/platform/organizations/{id}/owner", h.initialOwner),
+		core_http_server.NewRoute(http.MethodPost, "/platform/organizations/{id}/restore", h.platformRestore),
 		core_http_server.NewRoute(http.MethodGet, "/admin/organizations/{id}", h.get),
 		core_http_server.NewRoute(http.MethodPatch, "/admin/organizations/{id}", h.patch),
 	}

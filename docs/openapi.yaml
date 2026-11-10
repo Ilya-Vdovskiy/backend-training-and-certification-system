@@ -5,6 +5,7 @@ servers:
 - {url: /api/v1}
 security:
 - bearerAuth: []
+- cookieAuth: []
 tags:
 - {name: Platform}
 - {name: Auth}
@@ -38,6 +39,9 @@ paths:
       - Auth
       operationId: login
       security: []
+      description: Browser calls with a trusted Origin and X-CSRF-Guard receive an HttpOnly SameSite=Lax session cookie and no bearer token. API clients without browser headers receive a bearer token and no cookie.
+      parameters:
+      - {$ref: '#/components/parameters/CSRFGuard'}
       requestBody:
         required: true
         content:
@@ -53,19 +57,28 @@ paths:
                 password: {type: string}
       responses:
         '200':
-          description: Access token
+          description: Browser session cookie or API bearer token
           content:
             application/json:
               schema:
-                type: object
-                required:
-                - access_token
-                - token_type
-                - expires_in
-                properties:
-                  access_token: {type: string}
-                  token_type: {type: string, const: Bearer}
-                  expires_in: {type: integer, description: Seconds until expiry}
+                oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [expires_in]
+                  properties:
+                    expires_in: {type: integer, description: Seconds until expiry}
+                - type: object
+                  additionalProperties: false
+                  required: [access_token, token_type, expires_in]
+                  properties:
+                    access_token: {type: string}
+                    token_type: {type: string, const: Bearer}
+                    expires_in: {type: integer, description: Seconds until expiry}
+          headers:
+            Set-Cookie:
+              description: Browser login sets the session cookie and clears any prior platform cookie.
+              schema: {type: string}
+        '403': {$ref: '#/components/responses/Forbidden'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '429': {$ref: '#/components/responses/RateLimited'}
   /auth/me:
@@ -85,6 +98,8 @@ paths:
       tags:
       - Auth
       operationId: changePassword
+      parameters:
+      - {$ref: '#/components/parameters/CSRFGuard'}
       requestBody:
         required: true
         content:
@@ -101,6 +116,31 @@ paths:
       responses:
         '204': {description: Password changed; previous token revoked}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /auth/logout:
+    post:
+      tags:
+      - Auth
+      operationId: logout
+      security: []
+      description: Clears browser session and original platform cookies. Cookie callers require X-CSRF-Guard and a trusted Origin; bearer-only API clients may call without browser headers.
+      parameters:
+      - {$ref: '#/components/parameters/CSRFGuard'}
+      responses:
+        '204': {description: Browser cookies cleared}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /auth/return:
+    post:
+      tags:
+      - Auth
+      operationId: returnToPlatform
+      security: []
+      description: Validates the original HttpOnly superadmin platform cookie, restores it as the active session, and clears the platform cookie even when the delegated owner session is revoked or expired. Requires X-CSRF-Guard and trusted browser origin.
+      parameters:
+      - {$ref: '#/components/parameters/CSRFGuard'}
+      responses:
+        '204': {description: Original platform session restored}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /admin/organizations:
     get:
       tags:
@@ -157,6 +197,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/Limit'}
       - {$ref: '#/components/parameters/Offset'}
+      - {$ref: '#/components/parameters/ArchiveStatus'}
       responses:
         '200':
           description: Subdivisions
@@ -170,7 +211,7 @@ paths:
       tags:
       - Subdivisions
       operationId: createSubdivision
-      description: admin or super_admin Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+      description: owner only. Organization comes from the current session.
       requestBody: {$ref: '#/components/requestBodies/Subdivision'}
       responses:
         '201':
@@ -178,6 +219,22 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Subdivision'}
+  /admin/subdivisions/{id}/restore:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
+    post:
+      tags: [Subdivisions]
+      operationId: restoreSubdivision
+      description: Owner only. Restores the department; an active department with the same name returns 409.
+      responses:
+        '200':
+          description: Restored
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Subdivision'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/subdivisions/{id}:
     parameters:
     - {$ref: '#/components/parameters/ID'}
@@ -196,7 +253,7 @@ paths:
       tags:
       - Subdivisions
       operationId: updateSubdivision
-      description: admin or super_admin Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+      description: owner only. Organization comes from the current session.
       requestBody: {$ref: '#/components/requestBodies/SubdivisionPatch'}
       responses:
         '200':
@@ -208,8 +265,7 @@ paths:
       tags:
       - Subdivisions
       operationId: archiveSubdivision
-      description: admin or super_admin; conflicts if active users remain Organization comes from the current owner/admin session; administrator
-        scope is enforced server-side.
+      description: owner only; conflicts if active users or administrator grants remain.
       responses:
         '204': {description: Archived}
         '409': {$ref: '#/components/responses/Conflict'}
@@ -270,6 +326,22 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/User'}
       description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+  /admin/users/{id}/restore:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
+    post:
+      tags: [Users]
+      operationId: restoreUser
+      description: Restores a subordinate as active; primary and managed subdivisions must be active. Owner restores administrators or employees; department administrator restores only employees in scope.
+      responses:
+        '200':
+          description: Restored
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/users/{id}:
     parameters:
     - {$ref: '#/components/parameters/ID'}
@@ -392,6 +464,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/Limit'}
       - {$ref: '#/components/parameters/Offset'}
+      - {$ref: '#/components/parameters/ArchiveStatus'}
       responses:
         '200':
           description: Collections
@@ -411,6 +484,22 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Collection'}
       description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+  /admin/collections/{id}/restore:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
+    post:
+      tags: [Knowledge]
+      operationId: restoreCollection
+      description: Restores a collection with its existing materials and files.
+      responses:
+        '200':
+          description: Restored
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Collection'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/collections/{id}:
     parameters:
     - {$ref: '#/components/parameters/ID'}
@@ -533,6 +622,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/Limit'}
       - {$ref: '#/components/parameters/Offset'}
+      - {$ref: '#/components/parameters/CourseStatus'}
       responses:
         '200':
           description: Courses
@@ -552,6 +642,22 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Course'}
       description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+  /admin/courses/{id}/restore:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
+    post:
+      tags: [Courses]
+      operationId: restoreCourse
+      description: Restores an archived course as draft; preserves all training history.
+      responses:
+        '200':
+          description: Restored
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Course'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/courses/{id}:
     parameters:
     - {$ref: '#/components/parameters/ID'}
@@ -581,16 +687,13 @@ paths:
               schema: {$ref: '#/components/schemas/Course'}
         '409': {$ref: '#/components/responses/Conflict'}
     delete:
-      tags:
-      - Courses
-      operationId: archiveCourse
+      tags: [Courses]
+      operationId: deleteCourse
+      description: Physically deletes an unused course and its unused linked exams atomically. Any assignments, progress, attempts or activity history return 409; use archive instead. Tenant and full department write scope are enforced.
       responses:
-        '200':
-          description: Archived
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Course'}
-      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+        '204': {description: Course and unused linked tests deleted}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/courses/{id}/publish:
     parameters:
     - {$ref: '#/components/parameters/ID'}
@@ -627,6 +730,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/Limit'}
       - {$ref: '#/components/parameters/Offset'}
+      - {$ref: '#/components/parameters/ArchiveStatus'}
       - name: course_id
         in: query
         schema: {$ref: '#/components/schemas/ID'}
@@ -649,6 +753,22 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Exam'}
       description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+  /admin/exams/{id}/restore:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
+    post:
+      tags: [Exams]
+      operationId: restoreExam
+      description: Restores an inactive test; linked course must not be archived.
+      responses:
+        '200':
+          description: Restored
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Exam'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/exams/{id}:
     parameters:
     - {$ref: '#/components/parameters/ID'}
@@ -868,7 +988,7 @@ paths:
       tags:
       - Settings
       operationId: updateSettings
-      description: admin or super_admin Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+      description: owner only. Organization comes from the current session.
       requestBody: {$ref: '#/components/requestBodies/Settings'}
       responses:
         '200':
@@ -898,7 +1018,7 @@ paths:
       tags:
       - Platform
       operationId: provisionOrganization
-      description: super_admin only. Organization, initial subdivision, owner, credentials and audit event commit atomically.
+      description: super_admin only. Organization, owner without a primary subdivision, credentials and audit event commit atomically. No subdivisions are created.
       requestBody:
         required: true
         content:
@@ -911,6 +1031,22 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/PlatformOrganization'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /platform/organizations/{id}/restore:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
+    post:
+      tags: [Platform]
+      operationId: restorePlatformOrganization
+      description: Only an original super_admin session without impersonation. Restores inactive or archived organizations, including historical inactive rows without archived_at. Updates organization and restore_organization audit event atomically; does not restore users, departments or materials.
+      responses:
+        '200':
+          description: Organization restored
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organization'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /platform/organizations/{id}/owner:
     parameters:
     - {$ref: '#/components/parameters/ID'}
@@ -918,7 +1054,7 @@ paths:
       tags:
       - Platform
       operationId: assignInitialOwner
-      description: super_admin only; only when no nonarchived owner exists.
+      description: super_admin only; only when no nonarchived owner exists. Creates the owner without a primary subdivision and never creates a department.
       requestBody:
         required: true
         content:
@@ -938,23 +1074,28 @@ paths:
       tags:
       - Platform
       operationId: impersonateOwner
-      description: super_admin only. Delegated owner token expires in at most 30 minutes. Operator and target status, role, password
-        and revision are checked on every request; audit event is persisted.
+      description: super_admin only. Delegated owner session expires in at most 30 minutes. Browser calls store the original session in an HttpOnly platform cookie for /auth/return and expose no bearer token. Bearer API clients receive a delegated bearer token. Operator and target status, role, password and revision are checked on every request; audit event is persisted.
+      parameters:
+      - {$ref: '#/components/parameters/CSRFGuard'}
       responses:
         '200':
-          description: Access token
+          description: Browser session cookie or delegated bearer token
           content:
             application/json:
               schema:
-                type: object
-                required:
-                - access_token
-                - token_type
-                - expires_in
-                properties:
-                  access_token: {type: string}
-                  token_type: {type: string, const: Bearer}
-                  expires_in: {type: integer, description: Seconds until expiry}
+                oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [expires_in]
+                  properties:
+                    expires_in: {type: integer, description: Seconds until expiry}
+                - type: object
+                  additionalProperties: false
+                  required: [access_token, token_type, expires_in]
+                  properties:
+                    access_token: {type: string}
+                    token_type: {type: string, const: Bearer}
+                    expires_in: {type: integer, description: Seconds until expiry}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
   /admin/media/upload:
@@ -1012,7 +1153,18 @@ paths:
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer}
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-lms_session
+      description: Production browser cookie. Local HTTP development uses lms_session with AUTH_COOKIE_SECURE=false. All cookie-authenticated mutations require X-CSRF-Guard=1 and a trusted Origin.
   parameters:
+    CSRFGuard:
+      name: X-CSRF-Guard
+      in: header
+      required: false
+      description: Set to 1 for browser login and every cookie-authenticated POST, PUT, PATCH or DELETE. Bearer-only API calls do not require it.
+      schema: {type: string, const: '1'}
     ID:
       name: id
       in: path
@@ -1031,6 +1183,16 @@ components:
       name: limit
       in: query
       schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+    ArchiveStatus:
+      name: status
+      in: query
+      schema: {type: string, enum: [active, archived, all], default: active}
+      description: Active list by default; archived and all remain limited to the current organization and departments.
+    CourseStatus:
+      name: status
+      in: query
+      schema: {type: string, enum: [active, draft, published, archived, all], default: active}
+      description: Active includes draft and published courses.
     Offset:
       name: offset
       in: query
@@ -1156,7 +1318,10 @@ components:
       properties:
         id: {$ref: '#/components/schemas/ID'}
         organization_id: {$ref: '#/components/schemas/ID'}
-        subdivision_id: {$ref: '#/components/schemas/ID'}
+        subdivision_id:
+          type: [string, 'null']
+          format: uuid
+          description: Null for a newly created owner before subdivisions exist.
         first_name: {type: string}
         last_name: {type: string}
         role:
@@ -1171,7 +1336,7 @@ components:
           type: array
           uniqueItems: true
           items: {$ref: '#/components/schemas/ID'}
-          description: Empty means organization-wide for owner. Administrators must supply a nonempty subset of their assigned subdivisions.
+          description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
         organization_name: {type: string}
         impersonator:
           type:
@@ -1263,7 +1428,6 @@ components:
         email: {type: string, format: email, maxLength: 100}
         login: {type: string, minLength: 3, maxLength: 100}
         password: {type: string, minLength: 12, maxLength: 72}
-        subdivision_name: {type: string, minLength: 1, maxLength: 50, default: Main}
     InitialOwnerResult:
       type: object
       required:
@@ -1275,7 +1439,7 @@ components:
       properties:
         id: {$ref: '#/components/schemas/ID'}
         organization_id: {$ref: '#/components/schemas/ID'}
-        subdivision_id: {$ref: '#/components/schemas/ID'}
+        subdivision_id: {type: [string, 'null'], format: uuid, description: 'Owners and platform administrators may have no primary department.'}
         email: {type: string, format: email}
         role: {type: string, const: owner}
     SubdivisionInput:
@@ -1375,7 +1539,7 @@ components:
           type: array
           uniqueItems: true
           items: {$ref: '#/components/schemas/ID'}
-          description: Empty means organization-wide for owner. Administrators must supply a nonempty subset of their assigned subdivisions.
+          description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
         telegram:
           type:
           - string
@@ -1429,7 +1593,7 @@ components:
           type: array
           uniqueItems: true
           items: {$ref: '#/components/schemas/ID'}
-          description: Empty means organization-wide for owner. Administrators must supply a nonempty subset of their assigned subdivisions.
+          description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
         telegram:
           type:
           - string
@@ -1466,7 +1630,7 @@ components:
       properties:
         id: {$ref: '#/components/schemas/ID'}
         organization_id: {$ref: '#/components/schemas/ID'}
-        subdivision_id: {$ref: '#/components/schemas/ID'}
+        subdivision_id: {type: [string, 'null'], format: uuid, description: 'Owners and platform administrators may have no primary department.'}
         last_name: {type: string}
         first_name: {type: string}
         middle_name:
@@ -1521,7 +1685,7 @@ components:
           type: array
           uniqueItems: true
           items: {$ref: '#/components/schemas/ID'}
-          description: Empty means organization-wide for owner. Administrators must supply a nonempty subset of their assigned subdivisions.
+          description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
         telegram:
           type:
           - string
@@ -1631,7 +1795,7 @@ components:
           type: array
           uniqueItems: true
           items: {$ref: '#/components/schemas/ID'}
-          description: Empty means organization-wide for owner. Administrators must supply a nonempty subset of their assigned subdivisions.
+          description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
     Media:
       allOf:
       - {$ref: '#/components/schemas/MediaInput'}
@@ -1644,7 +1808,7 @@ components:
             type: array
             uniqueItems: true
             items: {$ref: '#/components/schemas/ID'}
-            description: Empty means organization-wide for owner. Administrators must supply a nonempty subset of their assigned subdivisions.
+            description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
           original_filename:
             type:
             - string
@@ -1663,7 +1827,6 @@ components:
       additionalProperties: false
       required:
       - title
-      - subdivision_ids
       properties:
         title: {type: string, minLength: 1, maxLength: 50}
         subtitle:
@@ -1705,13 +1868,14 @@ components:
       type: object
       additionalProperties: false
       required:
-      - type
       - name
       - content
       - position
       properties:
         type:
           type: string
+          default: information
+          description: Optional legacy category; new materials default to information.
           enum:
           - recipe
           - service
@@ -1726,6 +1890,7 @@ components:
           - string
           - 'null'
         content:
+          description: Text and steps; optional attachments contain media_asset_id, kind, title and url. Every referenced file is checked against organization and collection scope; URL and kind are normalized from server metadata.
           oneOf:
           - {type: object, minProperties: 1}
           - {type: array, minItems: 1}
@@ -1856,7 +2021,7 @@ components:
           type: array
           uniqueItems: true
           items: {$ref: '#/components/schemas/ID'}
-          description: Empty means organization-wide for owner. Administrators must supply a nonempty subset of their assigned subdivisions.
+          description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
     Course:
       allOf:
       - {$ref: '#/components/schemas/CourseInput'}
@@ -1979,7 +2144,7 @@ components:
           type: array
           uniqueItems: true
           items: {$ref: '#/components/schemas/ID'}
-          description: Empty means organization-wide for owner. Administrators must supply a nonempty subset of their assigned subdivisions.
+          description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
       description: course_id absent/null creates a standalone test. Linked tests inherit the exact course scope; course_id cannot be
         changed.
     Exam:
@@ -2305,7 +2470,6 @@ components:
       properties:
         organization: {$ref: '#/components/schemas/OrganizationInput'}
         owner: {$ref: '#/components/schemas/InitialOwnerInput'}
-        subdivision_name: {type: string, maxLength: 50}
     PlatformOrganizations:
       type: object
       properties:

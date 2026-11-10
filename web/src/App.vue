@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
 import { gsap } from "gsap";
-import { clearSession, session, roleLabel, returnToPlatform } from "./api";
+import { logout as logoutSession, session, roleLabel, returnToPlatform } from "./api";
 import { theme, toggleTheme } from "./theme";
 
 const route = useRoute();
@@ -66,10 +66,15 @@ const iconPaths: Record<string, string> = {
 function closeMenu() {
   menuOpen.value = false;
 }
-function logout() {
-  clearSession();
-  closeMenu();
-  router.replace("/login");
+async function logout() {
+  returnError.value = "";
+  try {
+    await logoutSession();
+    closeMenu();
+    await router.replace("/login");
+  } catch (cause) {
+    returnError.value = (cause as Error).message;
+  }
 }
 function setOnline() {
   online.value = navigator.onLine;
@@ -79,9 +84,9 @@ function keydown(event: KeyboardEvent) {
 }
 watch(() => route.fullPath, closeMenu);
 watch(
-  () => session.token,
-  (token) => {
-    if (!token && route.path !== "/login") router.replace("/login");
+  () => session.user,
+  (user) => {
+    if (!user && route.path !== "/login") router.replace("/login");
   },
 );
 watch(menuOpen, async (open) => {

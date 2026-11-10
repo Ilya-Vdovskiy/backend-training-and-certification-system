@@ -10,6 +10,7 @@ import {
   type List,
 } from "../api";
 import { validateForm } from "../forms";
+import { usePreferences } from "../preferences";
 const router = useRouter(),
   items = ref<Row[]>([]),
   loading = ref(true),
@@ -19,9 +20,11 @@ const router = useRouter(),
   entering = ref(""),
   open = ref(false),
   formError = ref(""),
-  offset = ref(0),
-  total = ref(0),
-  search = ref("");
+  total = ref(0);
+const { offset, search } = usePreferences("platform", {
+  offset: 0,
+  search: "",
+});
 const defaults = () => ({
   organization: {
     name: "",
@@ -33,7 +36,6 @@ const defaults = () => ({
     house_number: "",
   },
   owner: { first_name: "", last_name: "", email: "", login: "", password: "" },
-  subdivision_name: "Основное",
 });
 const form = reactive(defaults());
 const appointing = ref<Row | null>(null);
@@ -90,11 +92,10 @@ async function save() {
       {
         method: "POST",
         body: appointing.value
-          ? { ...owner, subdivision_name: form.subdivision_name.trim() }
+          ? owner
           : {
               organization,
               owner,
-              subdivision_name: form.subdivision_name.trim(),
             },
       },
     );
@@ -121,6 +122,24 @@ async function enter(item: Row) {
     error.value = (cause as Error).message;
   } finally {
     entering.value = "";
+  }
+}
+async function restore(item: Row) {
+  if (
+    !confirm(
+      `Восстановить организацию «${item.name}»? Архивные сотрудники и подразделения сохранят свои статусы.`,
+    )
+  )
+    return;
+  error.value = "";
+  try {
+    await request(`/platform/organizations/${item.id}/restore`, {
+      method: "POST",
+    });
+    success.value = "Организация восстановлена.";
+    await load();
+  } catch (cause) {
+    error.value = (cause as Error).message;
   }
 }
 function page(direction: number) {
@@ -207,7 +226,14 @@ onMounted(load);
           </td>
           <td class="align-right">
             <button
-              v-if="!item.owner && item.is_active"
+              v-if="!item.is_active || item.archived_at"
+              class="button small"
+              @click="restore(item)"
+            >
+              Восстановить
+            </button>
+            <button
+              v-else-if="!item.owner && item.is_active"
               class="button small"
               @click="appoint(item)"
             >
@@ -341,15 +367,6 @@ onMounted(load);
               ><input
                 id="org-house"
                 v-model="form.organization.house_number"
-                class="input"
-                required
-              />
-            </div>
-            <div class="field span-2">
-              <label for="org-subdivision">Первое подразделение</label
-              ><input
-                id="org-subdivision"
-                v-model="form.subdivision_name"
                 class="input"
                 required
               />

@@ -142,3 +142,15 @@ func Media(ctx context.Context, q Queryer, p coreauth.Principal, assetID uuid.UU
 	}
 	return nil
 }
+
+// ArchiveStatus is shared by lists whose public state is active or archived.
+func ArchiveStatus(raw string) (string, bool) {
+	if raw == "" {
+		return "active", true
+	}
+	switch raw {
+	case "active", "archived", "all":
+		return raw, true
+	}
+	return "", false
+}

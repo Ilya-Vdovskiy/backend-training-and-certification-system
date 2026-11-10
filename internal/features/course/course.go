@@ -169,7 +169,8 @@ func (h *Handler) Routes() []server.Route {
 		{Method: http.MethodPost, Path: "/admin/courses", Handler: h.create},
 		{Method: http.MethodGet, Path: "/admin/courses/{id}", Handler: h.get},
 		{Method: http.MethodPut, Path: "/admin/courses/{id}", Handler: h.update},
-		{Method: http.MethodDelete, Path: "/admin/courses/{id}", Handler: h.archive},
+		{Method: http.MethodDelete, Path: "/admin/courses/{id}", Handler: h.delete},
+		{Method: http.MethodPost, Path: "/admin/courses/{id}/restore", Handler: h.restore},
 		{Method: http.MethodPost, Path: "/admin/courses/{id}/publish", Handler: h.publish},
 		{Method: http.MethodPost, Path: "/admin/courses/{id}/archive", Handler: h.archive},
 	}

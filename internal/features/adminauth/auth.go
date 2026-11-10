@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,8 @@ type Handler struct {
 	attempts       map[string]attempt
 	verifySlots    chan struct{}
 	trustedProxies []netip.Prefix
+	cookieSecure   bool
+	cookieOrigins  map[string]bool
 }
 
 type attempt struct {
@@ -60,7 +63,7 @@ func NewHandler(pool core_postgres_pool.Pool, key []byte, ttl time.Duration, tru
 	if err != nil {
 		return nil, fmt.Errorf("prepare auth verifier: %w", err)
 	}
-	h := &Handler{pool: pool, key: append([]byte(nil), key...), ttl: ttl, dummyHash: dummy, attempts: make(map[string]attempt), verifySlots: make(chan struct{}, 4)}
+	h := &Handler{pool: pool, key: append([]byte(nil), key...), ttl: ttl, dummyHash: dummy, attempts: make(map[string]attempt), verifySlots: make(chan struct{}, 4), cookieSecure: true, cookieOrigins: make(map[string]bool)}
 	for _, raw := range trustedProxyCIDRs {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
@@ -75,16 +78,79 @@ func NewHandler(pool core_postgres_pool.Pool, key []byte, ttl time.Duration, tru
 	return h, nil
 }
 
+const SessionCookie = "lms_session"
+const PlatformCookie = "lms_platform"
+const CSRFHeader = "X-CSRF-Guard"
+
+func (h *Handler) cookieName(name string) string {
+	if h.cookieSecure {
+		return "__Host-" + name
+	}
+	return name
+}
+
+// Configure cookies before serving requests. Secure must only be disabled for explicit local HTTP development.
+func (h *Handler) SetCookieSecure(secure bool) { h.cookieSecure = secure }
+
+func (h *Handler) SetCookieOrigins(origins []string) {
+	h.cookieOrigins = make(map[string]bool, len(origins))
+	for _, origin := range origins {
+		origin = strings.TrimSpace(origin)
+		if origin != "" && origin != "*" {
+			h.cookieOrigins[origin] = true
+		}
+	}
+}
+
+func (h *Handler) CookieToken(r *http.Request) (string, bool) {
+	c, err := r.Cookie(h.cookieName(SessionCookie))
+	if err != nil || c.Value == "" {
+		return "", false
+	}
+	return c.Value, true
+}
+
+func (h *Handler) originAllowed(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		site := r.Header.Get("Sec-Fetch-Site")
+		return site == "" || site == "same-origin" || site == "none"
+	}
+	if h.cookieOrigins[origin] {
+		return true
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.User == nil && u.Host == r.Host && (u.Scheme == "https" || (!h.cookieSecure && u.Scheme == "http"))
+}
+
+func (h *Handler) CheckCSRF(r *http.Request) bool {
+	return r.Header.Get(CSRFHeader) == "1" && h.originAllowed(r)
+}
+
+func (h *Handler) setCookie(w http.ResponseWriter, name, token string, age time.Duration) {
+	http.SetCookie(w, &http.Cookie{Name: h.cookieName(name), Value: token, Path: "/", MaxAge: int(age.Seconds()), Expires: time.Now().Add(age), HttpOnly: true, Secure: h.cookieSecure, SameSite: http.SameSiteLaxMode})
+}
+
+func (h *Handler) clearCookie(w http.ResponseWriter, name string) {
+	http.SetCookie(w, &http.Cookie{Name: h.cookieName(name), Path: "/", MaxAge: -1, Expires: time.Unix(0, 0), HttpOnly: true, Secure: h.cookieSecure, SameSite: http.SameSiteLaxMode})
+}
+
 func (h *Handler) Routes() []core_http_server.Route {
 	return []core_http_server.Route{
 		{Method: http.MethodPost, Path: "/auth/login", Handler: h.Login},
 		{Method: http.MethodGet, Path: "/auth/me", Handler: h.Me},
 		{Method: http.MethodPost, Path: "/auth/change-password", Handler: h.ChangePassword},
+		{Method: http.MethodPost, Path: "/auth/logout", Handler: h.Logout},
+		{Method: http.MethodPost, Path: "/auth/return", Handler: h.ReturnToPlatform},
 		{Method: http.MethodPost, Path: "/platform/organizations/{id}/impersonate", Handler: h.Impersonate},
 	}
 }
 
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
+	if (r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "") && !h.CheckCSRF(r) {
+		adminapi.Error(w, http.StatusForbidden, "invalid request origin")
+		return
+	}
 	var body struct {
 		Login    string `json:"login"`
 		Password string `json:"password"`
@@ -136,7 +202,25 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	succeeded = true
+	if h.CheckCSRF(r) {
+		h.setCookie(w, SessionCookie, token, h.ttl)
+		h.clearCookie(w, PlatformCookie)
+		adminapi.JSON(w, http.StatusOK, map[string]any{"expires_in": int64(h.ttl.Seconds())})
+		return
+	}
 	adminapi.JSON(w, http.StatusOK, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": int64(h.ttl.Seconds())})
+}
+
+func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
+	_, hasCookie := h.CookieToken(r)
+	_, platformCookieErr := r.Cookie(h.cookieName(PlatformCookie))
+	if r.Header.Get("Authorization") == "" && (hasCookie || platformCookieErr == nil || r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "") && !h.CheckCSRF(r) {
+		adminapi.Error(w, http.StatusForbidden, "invalid request origin")
+		return
+	}
+	h.clearCookie(w, SessionCookie)
+	h.clearCookie(w, PlatformCookie)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
@@ -147,7 +231,8 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	var id, orgID, subdivisionID uuid.UUID
+	var id, orgID uuid.UUID
+	var subdivisionID *uuid.UUID
 	var first, last, role, status, email, organizationName string
 	err := h.pool.QueryRow(ctx, `SELECT u.id, u.organization_id, u.subdivision_id, u.first_name, u.last_name, u.role::text, u.status::text, u.email, o.name
 		FROM lmsapp.users u JOIN lmsapp.organizations o ON o.id=u.organization_id WHERE u.id=$1 AND u.organization_id=$2 AND u.status='active'`, p.UserID, p.OrganizationID).
@@ -225,6 +310,8 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		adminapi.Error(w, http.StatusConflict, "password changed concurrently")
 		return
 	}
+	h.clearCookie(w, SessionCookie)
+	h.clearCookie(w, PlatformCookie)
 	w.WriteHeader(http.StatusNoContent)
 }
 

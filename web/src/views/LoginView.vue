@@ -1,28 +1,43 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { login } from "../api";
+import { login, restoreSession, session } from "../api";
 import { theme, toggleTheme } from "../theme";
 const route = useRoute(),
   router = useRouter();
 const username = ref(""),
   password = ref(""),
   loading = ref(false),
-  error = ref(""),
+  error = ref(session.restoreError),
   showPassword = ref(false);
+function nextPath() {
+  return typeof route.query.next === "string" &&
+    route.query.next.startsWith("/") &&
+    !route.query.next.startsWith("//")
+    ? route.query.next
+    : "/";
+}
+async function retryRestore() {
+  if (loading.value) return;
+  loading.value = true;
+  error.value = "";
+  try {
+    await restoreSession();
+    if (session.user) await router.replace(nextPath());
+    else error.value = "Сеанс завершён. Войдите снова.";
+  } catch (cause) {
+    error.value = (cause as Error).message;
+  } finally {
+    loading.value = false;
+  }
+}
 async function submit() {
   if (loading.value) return;
   loading.value = true;
   error.value = "";
   try {
     await login(username.value.trim(), password.value);
-    const next =
-      typeof route.query.next === "string" &&
-      route.query.next.startsWith("/") &&
-      !route.query.next.startsWith("//")
-        ? route.query.next
-        : "/";
-    await router.replace(next);
+    await router.replace(nextPath());
   } catch (cause) {
     error.value = (cause as Error).message;
   } finally {
@@ -54,6 +69,7 @@ async function submit() {
         <h1>Войти в панель</h1>
         <p>Используйте учётную запись вашей организации.</p>
         <div v-if="error" class="error-box" role="alert">{{ error }}</div>
+        <button v-if="session.restoreError" type="button" class="text-button" :disabled="loading" @click="retryRestore">Повторить восстановление сеанса</button>
         <div class="field">
           <label for="login">Логин</label
           ><input

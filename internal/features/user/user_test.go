@@ -1,6 +1,7 @@
 package user
 
 import (
+	"github.com/google/uuid"
 	"net/http/httptest"
 	"testing"
 
@@ -55,5 +56,24 @@ func TestHiredAtAndAvatarValidation(t *testing.T) {
 		if validAvatarURL(value) {
 			t.Errorf("invalid URL accepted: %s", value)
 		}
+	}
+}
+
+func TestRestoreUserRespectsRoleAndSubdivision(t *testing.T) {
+	own, other := uuid.New(), uuid.New()
+	admin := core_auth.Principal{Role: "admin", SubdivisionIDs: []uuid.UUID{own}}
+	owner := core_auth.Principal{Role: "owner"}
+	for _, tc := range []struct {
+		name string
+		p    core_auth.Principal
+		role string
+		sub  *uuid.UUID
+		want bool
+	}{{"own employee", admin, "employee", &own, true}, {"foreign employee", admin, "employee", &other, false}, {"peer admin", admin, "admin", &own, false}, {"leader", admin, "owner", &own, false}, {"owner restores admin", owner, "admin", &other, true}, {"owner cannot restore platform", owner, "super_admin", &own, false}, {"null operational scope", owner, "employee", nil, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := canRestoreUser(tc.p, User{Role: tc.role, SubdivisionID: tc.sub}); got != tc.want {
+				t.Fatalf("restore=%v,want%v", got, tc.want)
+			}
+		})
 	}
 }

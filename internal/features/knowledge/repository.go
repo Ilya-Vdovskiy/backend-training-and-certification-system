@@ -41,9 +41,9 @@ func (h *Handler) loadCollection(ctx context.Context, p coreauth.Principal, id u
 	return c, nil
 }
 
-func (h *Handler) listCollectionRows(ctx context.Context, p coreauth.Principal, limit, offset int) ([]Collection, error) {
+func (h *Handler) listCollectionRows(ctx context.Context, p coreauth.Principal, limit, offset int, status string) ([]Collection, error) {
 	org := p.OrganizationID
-	rows, err := h.db.Query(ctx, `SELECT l.id,l.title,l.subtitle,l.is_active FROM lmsapp.layouts l WHERE l.organization_id=$1`+resourcescope.ReadFilter("layout_subdivisions", "layout_id", "l", 4, 5)+` ORDER BY l.title,l.id LIMIT $2 OFFSET $3`, org, limit, offset, p.Role == "admin", p.ScopeIDs())
+	rows, err := h.db.Query(ctx, `SELECT l.id,l.title,l.subtitle,l.is_active FROM lmsapp.layouts l WHERE l.organization_id=$1 AND ($6='all' OR ($6='active')=l.is_active)`+resourcescope.ReadFilter("layout_subdivisions", "layout_id", "l", 4, 5)+` ORDER BY l.title,l.id LIMIT $2 OFFSET $3`, org, limit, offset, p.Role == "admin", p.ScopeIDs(), status)
 	if err != nil {
 		return nil, err
 	}
@@ -77,11 +77,25 @@ func (h *Handler) listCollectionRows(ctx context.Context, p coreauth.Principal, 
 
 func (h *Handler) saveCollection(ctx context.Context, p coreauth.Principal, id uuid.UUID, input CollectionInput, create bool) (Collection, error) {
 	org := p.OrganizationID
+	scopeOmitted := input.SubdivisionIDs == nil
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
 		return Collection{}, err
 	}
 	defer tx.Rollback(ctx)
+	if create && input.SubdivisionIDs == nil {
+		if p.Role == "admin" {
+			input.SubdivisionIDs = append([]uuid.UUID{}, p.ScopeIDs()...)
+		} else {
+			input.SubdivisionIDs = []uuid.UUID{}
+		}
+	}
+	if !create && input.SubdivisionIDs == nil {
+		input.SubdivisionIDs, err = resourcescope.IDs(ctx, tx, org, id, "layout_subdivisions", "layout_id")
+		if err != nil {
+			return Collection{}, err
+		}
+	}
 	if err = resourcescope.Validate(ctx, tx, p, input.SubdivisionIDs); err != nil {
 		return Collection{}, err
 	}
@@ -99,6 +113,41 @@ func (h *Handler) saveCollection(ctx context.Context, p coreauth.Principal, id u
 		if !active {
 			return Collection{}, fmt.Errorf("archived collection cannot be edited: %w", errConflict)
 		}
+		if scopeOmitted {
+			input.SubdivisionIDs, err = resourcescope.IDs(ctx, tx, org, id, "layout_subdivisions", "layout_id")
+			if err != nil {
+				return Collection{}, err
+			}
+		}
+		if err = resourcescope.Validate(ctx, tx, p, input.SubdivisionIDs); err != nil {
+			return Collection{}, err
+		}
+		// Re-scope existing attachments only when every file can be visible there.
+		existing, loadErr := tx.Query(ctx, `SELECT components FROM lmsapp.dishes WHERE organization_id=$1 AND layout_id=$2`, org, id)
+		if loadErr != nil {
+			return Collection{}, loadErr
+		}
+		var contents [][]byte
+		for existing.Next() {
+			var raw []byte
+			if err = existing.Scan(&raw); err != nil {
+				break
+			}
+			contents = append(contents, raw)
+		}
+		if err == nil {
+			err = existing.Err()
+		}
+		existing.Close()
+		if err != nil {
+			return Collection{}, err
+		}
+		for _, raw := range contents {
+			if _, err = attachmentsForScope(ctx, tx, p, input.SubdivisionIDs, raw); err != nil {
+				return Collection{}, err
+			}
+		}
+
 		_, err = tx.Exec(ctx, `UPDATE lmsapp.layouts SET title=$3,subtitle=$4 WHERE organization_id=$1 AND id=$2`, org, id, strings.TrimSpace(input.Title), input.Subtitle)
 		if err == nil {
 			_, err = tx.Exec(ctx, `DELETE FROM lmsapp.layout_subdivisions WHERE organization_id=$1 AND layout_id=$2`, org, id)
@@ -201,6 +250,13 @@ func (h *Handler) saveItem(ctx context.Context, p coreauth.Principal, col, id uu
 	if err = lockCollection(ctx, tx, p, col); err != nil {
 		return Item{}, err
 	}
+	input.Content, err = validateAttachments(ctx, tx, p, col, input.Content)
+	if err != nil {
+		return Item{}, err
+	}
+	if input.Type == "" {
+		input.Type = "information"
+	}
 	if create {
 		err = tx.QueryRow(ctx, `INSERT INTO lmsapp.dishes(organization_id,layout_id,item_type,name,description,cooking_method,components,position) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, org, col, input.Type, strings.TrimSpace(input.Name), input.Description, input.Instructions, []byte(input.Content), input.Position).Scan(&id)
 	} else {
@@ -230,4 +286,29 @@ func (h *Handler) deleteItemRow(ctx context.Context, p coreauth.Principal, col, 
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func (h *Handler) restoreCollectionRow(ctx context.Context, p coreauth.Principal, id uuid.UUID) (Collection, error) {
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		return Collection{}, err
+	}
+	defer tx.Rollback(ctx)
+	var active bool
+	if err = tx.QueryRow(ctx, `SELECT is_active FROM lmsapp.layouts WHERE organization_id=$1 AND id=$2 FOR UPDATE`, p.OrganizationID, id).Scan(&active); err != nil {
+		return Collection{}, err
+	}
+	if err = resourcescope.Check(ctx, tx, p, id, "layout_subdivisions", "layout_id", true); err != nil {
+		return Collection{}, err
+	}
+	if active {
+		return Collection{}, fmt.Errorf("collection is not archived: %w", errConflict)
+	}
+	if _, err = tx.Exec(ctx, `UPDATE lmsapp.layouts SET is_active=true,archived_at=NULL WHERE organization_id=$1 AND id=$2`, p.OrganizationID, id); err != nil {
+		return Collection{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return Collection{}, err
+	}
+	return h.loadCollection(ctx, p, id)
 }

@@ -59,7 +59,7 @@ func (h *Handler) Progress(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
 	var existing uuid.UUID
-	err = h.pool.QueryRow(ctx, `SELECT id FROM lmsapp.users WHERE id=$1 AND organization_id=$2 AND archived_at IS NULL AND role<>'super_admin' AND ($3::uuid[] IS NULL OR subdivision_id=ANY($3::uuid[]) AND role IN ('employee','admin'))`, id, p.OrganizationID, p.ScopeIDs()).Scan(&existing)
+	err = h.pool.QueryRow(ctx, `SELECT id FROM lmsapp.users WHERE id=$1 AND organization_id=$2 AND role<>'super_admin' AND ($3::uuid[] IS NULL OR subdivision_id=ANY($3::uuid[]) AND role IN ('employee','admin'))`, id, p.OrganizationID, p.ScopeIDs()).Scan(&existing)
 	if errors.Is(err, core_postgres_pool.ErrNoRows) {
 		adminapi.Error(w, http.StatusNotFound, "user not found")
 		return
@@ -70,7 +70,7 @@ func (h *Handler) Progress(w http.ResponseWriter, r *http.Request) {
 	}
 	response := ProgressResponse{UserID: id, OrganizationID: p.OrganizationID, Courses: make([]CourseProgress, 0), RecentExamResults: make([]ExamResult, 0), Limit: limit, Offset: offset}
 	rows, err := h.pool.Query(ctx, `WITH target AS (
-		SELECT id,subdivision_id FROM lmsapp.users WHERE id=$2 AND organization_id=$1 AND archived_at IS NULL
+		SELECT id,subdivision_id FROM lmsapp.users WHERE id=$2 AND organization_id=$1
 	), course_ids AS (
 		SELECT a.course_id FROM lmsapp.course_assignments a JOIN target t ON
 			(a.user_id=t.id OR a.subdivision_id=t.subdivision_id OR (a.user_id IS NULL AND a.subdivision_id IS NULL))

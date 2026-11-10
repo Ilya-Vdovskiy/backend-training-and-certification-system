@@ -3,6 +3,9 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { canEditResource, request, allRows, rows, type Row } from "../api";
 import ScopeField from "../components/ScopeField.vue";
+import MarkdownEditor from "../components/MarkdownEditor.vue";
+import LearningPreview from "../components/LearningPreview.vue";
+import ActionMenu from "../components/ActionMenu.vue";
 import { validateForm } from "../forms";
 const route = useRoute(),
   router = useRouter(),
@@ -14,6 +17,7 @@ const loading = ref(true),
   success = ref(""),
   courses = ref<Row[]>([]),
   active = ref(false);
+const previewOpen = ref(false);
 const originalScope = ref<string[]>([]);
 const editable = computed(() => !id || canEditResource(originalScope.value));
 type Option = { option_text: string; is_correct: boolean };
@@ -201,14 +205,22 @@ async function toggleActive() {
     </div>
     <div class="page-actions">
       <button
-        type="button"
-        v-if="id && editable"
         class="button"
-        :disabled="loading || saving || statusSaving"
-        @click="toggleActive"
+        type="button"
+        :disabled="loading"
+        @click="previewOpen = true"
       >
-        {{ active ? "Выключить" : "Включить" }}</button
-      ><button
+        Предпросмотр</button
+      ><ActionMenu v-if="id && editable" label="Действия теста"
+        ><button
+          type="button"
+          :disabled="loading || saving || statusSaving"
+          @click="toggleActive"
+        >
+          {{ active ? "Выключить" : "Включить" }}
+        </button></ActionMenu
+      >
+      <button
         type="button"
         v-if="editable"
         class="button primary"
@@ -256,11 +268,13 @@ async function toggleActive() {
             </select>
           </div>
           <div class="field span-2">
-            <label for="exam-description">Описание</label
-            ><textarea
+            <MarkdownEditor
               id="exam-description"
               v-model="form.description"
-            ></textarea>
+              label="Описание"
+              :readonly="!editable"
+              :rows="4"
+            />
           </div>
           <div class="field">
             <label for="passing-score">Проходной балл, %</label
@@ -373,20 +387,23 @@ async function toggleActive() {
             />
           </div>
           <div class="field span-2">
-            <label :for="`question-${qi}-text`">Текст вопроса</label
-            ><textarea
+            <MarkdownEditor
               :id="`question-${qi}-text`"
               v-model="q.question_text"
+              label="Текст вопроса"
+              :readonly="!editable"
+              :rows="5"
               required
-            ></textarea>
+            />
           </div>
           <div class="field span-2">
-            <label :for="`question-${qi}-explanation`"
-              >Пояснение после ответа</label
-            ><input
+            <MarkdownEditor
               :id="`question-${qi}-explanation`"
               v-model="q.explanation"
-              class="input"
+              label="Пояснение после ответа"
+              :readonly="!editable"
+              :rows="3"
+              compact
             />
           </div>
         </div>
@@ -420,14 +437,20 @@ async function toggleActive() {
                         (o, index) => (o.is_correct = index === oi),
                       )
                     : (option.is_correct = !option.is_correct)
-                " /></label
-            ><input
-              v-model="option.option_text"
-              required
-              class="input"
-              :aria-label="`Вариант ${oi + 1}`"
-              placeholder="Текст варианта"
-            /><button
+                "
+            /></label>
+            <div class="exam-option-editor">
+              <MarkdownEditor
+                :id="`question-${qi}-option-${oi}`"
+                v-model="option.option_text"
+                :label="`Вариант ${oi + 1}`"
+                :readonly="!editable"
+                :rows="2"
+                required
+                compact
+              />
+            </div>
+            <button
               type="button"
               class="text-button"
               style="color: var(--negative)"
@@ -442,4 +465,10 @@ async function toggleActive() {
       </section>
     </fieldset>
   </form>
+  <LearningPreview
+    v-if="previewOpen"
+    kind="exam"
+    :value="form"
+    @close="previewOpen = false"
+  />
 </template>

@@ -2,7 +2,9 @@ package adminauth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -10,6 +12,7 @@ import (
 
 	core_postgres_pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool"
 	"github.com/google/uuid"
+	"golang.org/x/crypto/bcrypt"
 )
 
 type tokenPool struct {
@@ -22,6 +25,162 @@ type tokenPool struct {
 	actorID   uuid.UUID
 	actor     *tokenPool
 }
+
+func TestBrowserLoginSetsHttpOnlySessionAndLogoutClearsIt(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("long-test-password"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &tokenPool{org: uuid.New(), role: "owner", hash: string(hash), updatedAt: time.Now().UTC()}
+	h, err := NewHandler(p, []byte(strings.Repeat("k", 32)), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.SetCookieSecure(false)
+	r := httptest.NewRequest("POST", "http://example.com/api/v1/auth/login", strings.NewReader(`{"login":"owner","password":"long-test-password"}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Origin", "http://example.com")
+	r.Header.Set(CSRFHeader, "1")
+	w := httptest.NewRecorder()
+	h.Login(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("login status %d: %s", w.Code, w.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if _, exposed := body["access_token"]; exposed {
+		t.Fatal("browser login exposed bearer token")
+	}
+	var sessionCookie *http.Cookie
+	for _, cookie := range w.Result().Cookies() {
+		if cookie.Name == SessionCookie {
+			sessionCookie = cookie
+		}
+	}
+	if sessionCookie == nil || !sessionCookie.HttpOnly || sessionCookie.SameSite != http.SameSiteLaxMode || sessionCookie.Value == "" {
+		t.Fatal("browser session cookie missing required properties")
+	}
+	if _, err := h.VerifyToken(context.Background(), sessionCookie.Value); err != nil {
+		t.Fatalf("session cookie did not contain a valid session: %v", err)
+	}
+	logout := httptest.NewRequest("POST", "http://example.com/api/v1/auth/logout", nil)
+	logout.AddCookie(sessionCookie)
+	logout.Header.Set("Origin", "http://example.com")
+	logout.Header.Set(CSRFHeader, "1")
+	w = httptest.NewRecorder()
+	h.Logout(w, logout)
+	if w.Code != http.StatusNoContent || len(w.Result().Cookies()) != 2 {
+		t.Fatal("logout did not clear both session cookies")
+	}
+	for _, cookie := range w.Result().Cookies() {
+		if cookie.MaxAge >= 0 {
+			t.Fatalf("cookie %q was not expired", cookie.Name)
+		}
+	}
+	csrfLogin := httptest.NewRequest("POST", "http://example.com/api/v1/auth/login", strings.NewReader(`{"login":"owner","password":"long-test-password"}`))
+	csrfLogin.Header.Set("Content-Type", "application/json")
+	csrfLogin.Header.Set("Origin", "http://evil.example")
+	w = httptest.NewRecorder()
+	h.Login(w, csrfLogin)
+	if w.Code != http.StatusForbidden || len(w.Result().Cookies()) != 0 {
+		t.Fatal("cross-origin login was accepted")
+	}
+	csrfLogout := httptest.NewRequest("POST", "http://example.com/api/v1/auth/logout", nil)
+	csrfLogout.Header.Set("Origin", "http://evil.example")
+	w = httptest.NewRecorder()
+	h.Logout(w, csrfLogout)
+	if w.Code != http.StatusForbidden || len(w.Result().Cookies()) != 0 {
+		t.Fatal("cross-origin logout was accepted")
+	}
+	platformOnlyLogout := httptest.NewRequest("POST", "http://example.com/api/v1/auth/logout", nil)
+	platformOnlyLogout.AddCookie(&http.Cookie{Name: PlatformCookie, Value: "original-session"})
+	w = httptest.NewRecorder()
+	h.Logout(w, platformOnlyLogout)
+	if w.Code != http.StatusForbidden || len(w.Result().Cookies()) != 0 {
+		t.Fatal("logout with only the platform cookie bypassed CSRF protection")
+	}
+	apiLogin := httptest.NewRequest("POST", "http://example.com/api/v1/auth/login", strings.NewReader(`{"login":"owner","password":"long-test-password"}`))
+	apiLogin.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.Login(w, apiLogin)
+	if w.Code != http.StatusOK || len(w.Result().Cookies()) != 0 {
+		t.Fatal("legacy API login did not retain bearer-only behavior")
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["access_token"] == nil {
+		t.Fatal("legacy API login did not return a bearer token")
+	}
+}
+
+func TestCookieOriginAndHostOnlyProductionAttributes(t *testing.T) {
+	h, err := NewHandler(&tokenPool{}, []byte(strings.Repeat("k", 32)), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.SetCookieOrigins([]string{"http://127.0.0.1:5173"})
+	r := httptest.NewRequest("POST", "http://127.0.0.1:8080/api/v1/admin/settings", nil)
+	r.Header.Set(CSRFHeader, "1")
+	r.Header.Set("Origin", "http://127.0.0.1:5173")
+	if !h.CheckCSRF(r) {
+		t.Fatal("configured Vite origin was rejected when proxy host or port differed")
+	}
+	r.Header.Set("Origin", "https://evil.example")
+	if h.CheckCSRF(r) {
+		t.Fatal("untrusted origin was accepted")
+	}
+	r.Header.Del("Origin")
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	if h.CheckCSRF(r) {
+		t.Fatal("cross-site browser request without Origin was accepted")
+	}
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	if !h.CheckCSRF(r) {
+		t.Fatal("same-origin browser request without Origin was rejected")
+	}
+	w := httptest.NewRecorder()
+	h.setCookie(w, SessionCookie, "test-token", time.Hour)
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != "__Host-lms_session" || !cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].Path != "/" || cookies[0].Domain != "" || cookies[0].SameSite != http.SameSiteLaxMode {
+		t.Fatalf("production session cookie lacks host-only attributes: %+v", cookies)
+	}
+}
+
+func TestReturnToPlatformUsesOriginalSessionAfterDelegatedRevocation(t *testing.T) {
+	p := &tokenPool{org: uuid.New(), role: "super_admin", hash: "operator-hash", updatedAt: time.Now().UTC().Truncate(time.Microsecond)}
+	h, err := NewHandler(p, []byte(strings.Repeat("k", 32)), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.SetCookieSecure(false)
+	original, err := h.sign(claims{Subject: uuid.New(), Expires: time.Now().Add(time.Hour).Unix(), PasswordDigest: passwordDigest(p.hash), Role: p.role, Revision: p.updatedAt.UnixNano()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "http://example.com/api/v1/auth/return", nil)
+	r.AddCookie(&http.Cookie{Name: PlatformCookie, Value: original})
+	r.AddCookie(&http.Cookie{Name: SessionCookie, Value: "revoked-delegated-session"})
+	r.Header.Set("Origin", "http://example.com")
+	r.Header.Set(CSRFHeader, "1")
+	w := httptest.NewRecorder()
+	h.ReturnToPlatform(w, r)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("return status = %d: %s", w.Code, w.Body.String())
+	}
+	var restored, cleared bool
+	for _, cookie := range w.Result().Cookies() {
+		if cookie.Name == SessionCookie && cookie.Value == original {
+			restored = true
+		}
+		if cookie.Name == PlatformCookie && cookie.MaxAge < 0 {
+			cleared = true
+		}
+	}
+	if !restored || !cleared {
+		t.Fatal("original platform session was not restored and delegated cookie cleared")
+	}
+}
+
 type tokenRow struct{ pool *tokenPool }
 
 func (r tokenRow) Scan(dst ...any) error {

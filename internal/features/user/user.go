@@ -37,13 +37,14 @@ func (h *Handler) Routes() []core_http_server.Route {
 		{Method: http.MethodPatch, Path: "/admin/users/{id}", Handler: h.Patch},
 		{Method: http.MethodPatch, Path: "/admin/users/{id}/credentials", Handler: h.ResetCredentials},
 		{Method: http.MethodDelete, Path: "/admin/users/{id}", Handler: h.Delete},
+		{Method: http.MethodPost, Path: "/admin/users/{id}/restore", Handler: h.Restore},
 	}
 }
 
 type User struct {
 	ID             uuid.UUID   `json:"id"`
 	OrganizationID uuid.UUID   `json:"organization_id"`
-	SubdivisionID  uuid.UUID   `json:"subdivision_id"`
+	SubdivisionID  *uuid.UUID  `json:"subdivision_id"`
 	LastName       string      `json:"last_name"`
 	FirstName      string      `json:"first_name"`
 	MiddleName     *string     `json:"middle_name"`
@@ -348,7 +349,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	u, err := scan(h.pool.QueryRow(ctx, `SELECT `+columns+` FROM lmsapp.users WHERE id=$1 AND organization_id=$2 AND archived_at IS NULL AND role<>'super_admin' AND ($3::uuid[] IS NULL OR subdivision_id=ANY($3::uuid[]) AND role IN ('employee','admin'))`, id, p.OrganizationID, p.ScopeIDs()))
+	u, err := scan(h.pool.QueryRow(ctx, `SELECT `+columns+` FROM lmsapp.users WHERE id=$1 AND organization_id=$2 AND role<>'super_admin' AND ($3::uuid[] IS NULL OR subdivision_id=ANY($3::uuid[]) AND role IN ('employee','admin'))`, id, p.OrganizationID, p.ScopeIDs()))
 	if errors.Is(err, core_postgres_pool.ErrNoRows) {
 		adminapi.Error(w, http.StatusNotFound, "user not found")
 		return
@@ -473,11 +474,15 @@ func (h *Handler) Patch(w http.ResponseWriter, r *http.Request) {
 		adminapi.Error(w, 503, "service unavailable")
 		return
 	}
-	if current.Role == "super_admin" || current.Role == "owner" || p.Role == "admin" && (current.Role != "employee" || !p.CanAccessSubdivision(current.SubdivisionID)) {
+	if current.Role == "super_admin" || current.Role == "owner" || p.Role == "admin" && (current.Role != "employee" || current.SubdivisionID == nil || !p.CanAccessSubdivision(*current.SubdivisionID)) {
 		adminapi.Error(w, 403, "change not allowed")
 		return
 	}
-	sub := current.SubdivisionID
+	if current.SubdivisionID == nil {
+		adminapi.Error(w, 409, "operational user requires subdivision")
+		return
+	}
+	sub := *current.SubdivisionID
 	if v.SubdivisionID != nil {
 		sub = *v.SubdivisionID
 	}
@@ -517,7 +522,7 @@ func (h *Handler) Patch(w http.ResponseWriter, r *http.Request) {
 	if v.AvatarURL.Set {
 		avatar = v.AvatarURL.Value
 	}
-	if v.AvatarURL.Set || sub != current.SubdivisionID {
+	if v.AvatarURL.Set || sub != *current.SubdivisionID {
 		if err = validateAvatar(ctx, tx, p, avatar, []uuid.UUID{sub}); err != nil {
 			adminapi.Error(w, 400, "invalid avatar")
 			return
@@ -533,7 +538,7 @@ func (h *Handler) Patch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// A leader transfer never creates a second owner or leaves the organization without one.
-		tag, e := tx.Exec(ctx, `UPDATE lmsapp.users SET role='admin' WHERE id=$1 AND organization_id=$2 AND role='owner' AND archived_at IS NULL`, p.UserID, p.OrganizationID)
+		tag, e := tx.Exec(ctx, `UPDATE lmsapp.users SET role='admin',subdivision_id=COALESCE(subdivision_id,$3) WHERE id=$1 AND organization_id=$2 AND role='owner' AND archived_at IS NULL`, p.UserID, p.OrganizationID, sub)
 		if e != nil || tag.RowsAffected() != 1 {
 			adminapi.Error(w, 409, "organization owner changed")
 			return

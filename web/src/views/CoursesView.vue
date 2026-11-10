@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
-import { canEditResource, request, allRows, type Row } from "../api";
+import { ApiError, canEditResource, request, allRows, type Row } from "../api";
+import ActionMenu from "../components/ActionMenu.vue";
+import { usePreferences } from "../preferences";
 const items = ref<Row[]>([]),
   loading = ref(true),
-  error = ref(""),
-  status = ref(""),
-  offset = ref(0);
+  error = ref("");
+const { status, offset } = usePreferences("courses", { status: "", offset: 0 });
 const filtered = computed(() =>
   status.value
     ? items.value.filter((item) => item.status === status.value)
@@ -20,7 +21,7 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    items.value = await allRows("/admin/courses");
+    items.value = await allRows("/admin/courses?status=all");
     if (offset.value >= filtered.value.length) offset.value = 0;
   } catch (cause) {
     error.value = (cause as Error).message;
@@ -28,14 +29,34 @@ async function load() {
     loading.value = false;
   }
 }
-async function action(item: Row, verb: "publish" | "archive") {
+async function action(item: Row, verb: "publish" | "archive" | "restore") {
   if (verb === "archive" && !confirm(`Архивировать курс «${item.title}»?`))
     return;
   try {
     await request(`/admin/courses/${item.id}/${verb}`, { method: "POST" });
     await load();
   } catch (cause) {
-    error.value = (cause as Error).message;
+    error.value =
+      cause instanceof ApiError && cause.status === 409 && verb === "archive"
+        ? "Курс используется в активном обучении. Сначала завершите или отмените назначения и незавершённые попытки тестов."
+        : (cause as Error).message;
+  }
+}
+async function remove(item: Row) {
+  if (
+    !confirm(
+      `Удалить курс «${item.title}» безвозвратно? Связанные неиспользуемые тесты также будут удалены. Если курс уже использовался в обучении, его история будет сохранена и удаление не выполнится.`,
+    )
+  )
+    return;
+  try {
+    await request(`/admin/courses/${item.id}`, { method: "DELETE" });
+    await load();
+  } catch (cause) {
+    error.value =
+      cause instanceof ApiError && cause.status === 409
+        ? "Курс связан с назначениями или историей обучения. Удаление заблокировано, чтобы сохранить результаты сотрудников."
+        : (cause as Error).message;
   }
 }
 function changePage(direction: number) {
@@ -135,7 +156,7 @@ watch(status, () => {
             >
           </td>
           <td class="align-right">
-            <div class="page-actions" style="justify-content: flex-end">
+            <ActionMenu :label="`Действия: ${item.title}`">
               <RouterLink :to="`/courses/${item.id}`" class="link small"
                 >Открыть</RouterLink
               ><button
@@ -158,7 +179,25 @@ watch(status, () => {
               >
                 Архив
               </button>
-            </div>
+              <button
+                v-if="
+                  canEditResource(item.subdivision_ids) &&
+                  item.status === 'archived'
+                "
+                type="button"
+                @click="action(item, 'restore')"
+              >
+                Восстановить в черновики
+              </button>
+              <button
+                v-if="canEditResource(item.subdivision_ids)"
+                type="button"
+                class="danger-text"
+                @click="remove(item)"
+              >
+                Удалить курс
+              </button>
+            </ActionMenu>
           </td>
         </tr>
       </tbody>

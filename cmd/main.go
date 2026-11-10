@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -62,6 +63,15 @@ func main() {
 	if err != nil {
 		logger.Fatal("invalid authentication configuration", zap.Error(err))
 	}
+	cookieSecure := true
+	if raw, exists := os.LookupEnv("AUTH_COOKIE_SECURE"); exists {
+		cookieSecure, err = strconv.ParseBool(raw)
+		if err != nil {
+			logger.Fatal("invalid AUTH_COOKIE_SECURE", zap.Error(err))
+		}
+	}
+	authHandler.SetCookieSecure(cookieSecure)
+	authHandler.SetCookieOrigins(strings.Split(os.Getenv("CORS_ORIGINS"), ","))
 
 	logger.Debug("init admin features")
 	organizationsHandler := organizationhttp.NewHandler(pool)

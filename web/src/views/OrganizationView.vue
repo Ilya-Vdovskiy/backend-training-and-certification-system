@@ -2,7 +2,6 @@
 import { onMounted, reactive, ref } from "vue";
 import { request, rows, session, type Row } from "../api";
 import { validateForm } from "../forms";
-import UploadField from "../components/UploadField.vue";
 const form = reactive<Row>({
     name: "",
     email: "",
@@ -11,12 +10,10 @@ const form = reactive<Row>({
     city: "",
     street: "",
     house_number: "",
-    logo_url: "",
   }),
   id = ref(""),
   loading = ref(true),
   saving = ref(false),
-  uploading = ref(false),
   error = ref(""),
   success = ref("");
 async function load() {
@@ -46,7 +43,6 @@ async function save() {
       body: {
         ...form,
         phone_number: form.phone_number?.trim() || null,
-        logo_url: form.logo_url || null,
       },
     });
     if (session.user) session.user.organization_name = form.name;
@@ -80,14 +76,6 @@ onMounted(load);
     @submit.prevent="save"
   >
     <div class="field-grid">
-      <div class="field span-2">
-        <UploadField
-          v-model="form.logo_url"
-          kind="image"
-          label="Логотип"
-          @busy="uploading = $event"
-        />
-      </div>
       <div class="field">
         <label for="organization-name">Название</label
         ><input
@@ -158,7 +146,7 @@ onMounted(load);
       </div>
     </div>
     <div class="form-actions">
-      <button class="button primary" :disabled="saving || uploading">
+      <button class="button primary" :disabled="saving">
         {{ saving ? "Сохраняем…" : "Сохранить изменения" }}
       </button>
     </div>

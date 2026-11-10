@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
-import { canEditResource, request, type Row } from "../api";
+import { ApiError, canEditResource, request, session, type Row } from "../api";
 import { validateForm } from "../forms";
 import { newContentBlock, blockContent, type ContentBlock } from "../content";
 import ContentEditor from "../components/ContentEditor.vue";
-import ScopeField from "../components/ScopeField.vue";
+import MarkdownEditor from "../components/MarkdownEditor.vue";
+import LearningPreview from "../components/LearningPreview.vue";
+import ActionMenu from "../components/ActionMenu.vue";
 const route = useRoute(),
   router = useRouter(),
   id = typeof route.params.id === "string" ? route.params.id : "";
@@ -15,6 +17,7 @@ const loading = ref(true),
   error = ref(""),
   success = ref(""),
   status = ref("draft");
+const previewOpen = ref(false);
 const originalScope = ref<string[]>([]);
 const editable = computed(() => !id || canEditResource(originalScope.value));
 const readOnly = computed(() => !editable.value || status.value === "archived");
@@ -31,7 +34,10 @@ const form = reactive<{
   description: "",
   category: "mandatory",
   duration: null,
-  subdivision_ids: [],
+  subdivision_ids:
+    session.user?.role === "admin"
+      ? [...(session.user.subdivision_ids || [])]
+      : [],
   modules: [],
 });
 function addModule() {
@@ -94,7 +100,7 @@ async function save() {
         description: form.description.trim() || null,
         category: form.category,
         duration: form.duration ? Number(form.duration) : null,
-        subdivision_ids: form.subdivision_ids,
+        ...(id ? { subdivision_ids: form.subdivision_ids } : {}),
         modules: form.modules.map((module, index) => ({
           title: module.title.trim(),
           description: module.description.trim() || null,
@@ -119,6 +125,43 @@ async function save() {
   } catch (cause) {
     error.value = (cause as Error).message;
     return false;
+  } finally {
+    saving.value = false;
+  }
+}
+async function changeState(verb: "archive" | "restore" | "delete") {
+  if (!id || !editable.value || saving.value) return;
+  if (
+    verb !== "restore" &&
+    !confirm(
+      verb === "delete"
+        ? `Удалить курс «${form.title}» без возможности восстановления?`
+        : `Архивировать курс «${form.title}»?`,
+    )
+  )
+    return;
+  saving.value = true;
+  error.value = "";
+  try {
+    await request(
+      `/admin/courses/${id}${verb === "delete" ? "" : `/${verb}`}`,
+      { method: verb === "delete" ? "DELETE" : "POST" },
+    );
+    if (verb === "delete") await router.replace("/courses");
+    else {
+      await load();
+      success.value =
+        verb === "archive"
+          ? "Курс перемещён в архив."
+          : "Курс восстановлен как черновик.";
+    }
+  } catch (cause) {
+    error.value =
+      cause instanceof ApiError && cause.status === 409 && verb !== "restore"
+        ? verb === "delete"
+          ? "Курс связан с назначениями или историей обучения. Удаление заблокировано, чтобы сохранить результаты сотрудников."
+          : "Курс используется в активном обучении. Сначала завершите или отмените назначения и незавершённые попытки тестов."
+        : (cause as Error).message;
   } finally {
     saving.value = false;
   }
@@ -168,13 +211,44 @@ async function publish() {
               : "Черновик"
         }}</span
       ><button
-        v-if="editable && id && status === 'draft'"
         class="button"
-        :disabled="saving || loading || !!uploads"
-        @click="publish"
+        type="button"
+        :disabled="loading || !!uploads"
+        @click="previewOpen = true"
       >
-        Опубликовать</button
-      ><button
+        Предпросмотр</button
+      ><ActionMenu v-if="editable && id" label="Действия курса"
+        ><button
+          v-if="status === 'draft'"
+          type="button"
+          :disabled="saving || loading || !!uploads"
+          @click="publish"
+        >
+          Опубликовать</button
+        ><button
+          v-if="status !== 'archived'"
+          type="button"
+          :disabled="saving || loading"
+          @click="changeState('archive')"
+        >
+          Архивировать</button
+        ><button
+          v-else
+          type="button"
+          :disabled="saving || loading"
+          @click="changeState('restore')"
+        >
+          Восстановить</button
+        ><button
+          class="danger-text"
+          type="button"
+          :disabled="saving || loading"
+          @click="changeState('delete')"
+        >
+          Удалить
+        </button></ActionMenu
+      >
+      <button
         v-if="editable"
         class="button primary"
         :disabled="saving || loading || !!uploads || status === 'archived'"
@@ -209,13 +283,13 @@ async function publish() {
             />
           </div>
           <div class="field span-2">
-            <label for="course-description">Описание</label
-            ><textarea
+            <MarkdownEditor
               id="course-description"
               v-model="form.description"
-              :disabled="readOnly"
-              rows="4"
-            ></textarea>
+              label="Описание"
+              :readonly="readOnly"
+              :rows="4"
+            />
           </div>
           <div class="field">
             <label for="course-category">Категория</label
@@ -242,27 +316,12 @@ async function publish() {
               placeholder="Не указана"
             />
           </div>
-          <div class="field span-2">
-            <ScopeField
-              v-model="form.subdivision_ids"
-              :readonly="readOnly"
-              label="Доступ к курсу"
-            />
-          </div>
         </div>
       </section>
       <div class="section-heading" style="margin-top: 27px">
         <h2>
           Модули <span class="muted numeric">{{ form.modules.length }}</span>
         </h2>
-        <button
-          v-if="!readOnly"
-          class="button"
-          type="button"
-          @click="addModule"
-        >
-          Добавить модуль
-        </button>
       </div>
       <div v-if="!form.modules.length" class="empty">
         Добавьте модуль и хотя бы один блок, чтобы курс можно было опубликовать.
@@ -278,6 +337,7 @@ async function publish() {
             class="text-button danger-text"
             type="button"
             v-if="!readOnly"
+            :disabled="!!uploads"
             @click="removeModule(mi)"
           >
             Удалить модуль
@@ -296,25 +356,18 @@ async function publish() {
             />
           </div>
           <div class="field">
-            <label :for="`module-${mi}-description`">Описание</label
-            ><input
+            <MarkdownEditor
               :id="`module-${mi}-description`"
               v-model="module.description"
-              :disabled="readOnly"
-              class="input"
+              label="Описание"
+              :readonly="readOnly"
+              :rows="2"
+              compact
             />
           </div>
         </div>
         <div class="section-heading" style="margin-top: 20px">
           <h3>Блоки</h3>
-          <button
-            class="button small"
-            type="button"
-            v-if="!readOnly"
-            @click="module.blocks.push(newContentBlock())"
-          >
-            Добавить блок
-          </button>
         </div>
         <div v-for="(block, bi) in module.blocks" :key="bi" class="nested-card">
           <div class="editor-section-head">
@@ -323,6 +376,7 @@ async function publish() {
               class="text-button danger-text"
               type="button"
               v-if="!readOnly"
+              :disabled="!!uploads"
               @click="module.blocks.splice(bi, 1)"
             >
               Удалить
@@ -336,7 +390,33 @@ async function publish() {
             @busy="uploads += $event ? 1 : -1"
           />
         </div>
+        <div class="editor-tail-action">
+          <button
+            class="button small"
+            type="button"
+            v-if="!readOnly"
+            @click="module.blocks.push(newContentBlock())"
+          >
+            Добавить блок
+          </button>
+        </div>
       </section>
+      <div class="editor-tail-action">
+        <button
+          v-if="!readOnly"
+          class="button"
+          type="button"
+          @click="addModule"
+        >
+          Добавить модуль
+        </button>
+      </div>
     </div>
   </form>
+  <LearningPreview
+    v-if="previewOpen"
+    kind="course"
+    :value="form"
+    @close="previewOpen = false"
+  />
 </template>

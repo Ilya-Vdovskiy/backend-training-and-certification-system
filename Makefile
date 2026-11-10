@@ -4,7 +4,7 @@ export
 export PROJECT_ROOT=$(shell pwd)
 
 .PHONY: env-up env-down env-cleanup env-port-forwarder-up env-port-forwarder-down \
-	migrate-create migrate-action migrate-up migrate-down backend-system-run bootstrap \
+	migrate-create migrate-action migrate-up migrate-down backend-system-run bootstrap seed-demo \
 	test frontend-install frontend-dev frontend-check frontend-build
 
 define run-migration
@@ -73,6 +73,9 @@ backend-system-run: migrate-up env-port-forwarder-up
 
 bootstrap: migrate-up env-port-forwarder-up
 	@go run ./cmd/bootstrap
+
+seed-demo: migrate-up env-port-forwarder-up
+	@go run ./cmd/seed-demo
 
 test:
 	@go test ./cmd/... ./internal/...

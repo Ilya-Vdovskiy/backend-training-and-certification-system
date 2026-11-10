@@ -17,19 +17,30 @@ export class ApiError extends Error {
 }
 
 export const session = reactive<{
-  token: string;
+  revision: number;
   user: Row | null;
-  platform: { token: string; user: Row } | null;
+  platform: { user: Row } | null;
+  restoreError: string;
 }>({
-  token: "",
+  revision: 0,
   user: null,
   platform: null,
+  restoreError: "",
 });
 export function clearSession() {
-  session.token = "";
+  session.revision++;
   session.user = null;
   session.platform = null;
 }
+
+function setSessionUser(user: Row) {
+  session.revision++;
+  session.user = user;
+  session.platform = user.impersonator ? { user: user.impersonator } : null;
+  session.restoreError = "";
+}
+
+const csrfHeader = { "X-CSRF-Guard": "1" };
 
 const statusMessage: Record<number, string> = {
   400: "Проверьте заполненные поля.",
@@ -46,7 +57,7 @@ export async function request<T = Row>(
   path: string,
   options: { method?: string; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<T> {
-  const requestToken = session.token;
+  const requestRevision = session.revision;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 20000);
   if (options.signal)
@@ -54,24 +65,25 @@ export async function request<T = Row>(
       once: true,
     });
   try {
+    const method = options.method || "GET";
     const response = await fetch(`/api/v1${path}`, {
-      method: options.method || "GET",
+      method,
       headers: {
         ...(options.body !== undefined
           ? { "Content-Type": "application/json" }
           : {}),
-        ...(requestToken ? { Authorization: `Bearer ${requestToken}` } : {}),
+        ...(method !== "GET" && method !== "HEAD" ? csrfHeader : {}),
       },
       body:
         options.body === undefined ? undefined : JSON.stringify(options.body),
-      credentials: "omit",
+      credentials: "same-origin",
       cache: "no-store",
       signal: controller.signal,
     });
     if (
       response.status === 401 &&
       path !== "/auth/login" &&
-      session.token === requestToken
+      session.revision === requestRevision
     )
       clearSession();
     if (!response.ok)
@@ -105,20 +117,59 @@ export function query(
 }
 
 export async function login(login: string, password: string) {
-  const result = await request<{ access_token: string }>("/auth/login", {
+  await request("/auth/login", {
     method: "POST",
     body: { login, password },
   });
-  session.token = result.access_token;
+  session.revision++;
   try {
     const user = await request("/auth/me");
     if (!["owner", "admin", "super_admin"].includes(String(user.role)))
       throw new ApiError(403, "Доступ к админ-панели запрещён.");
-    session.user = user;
+    setSessionUser(user);
   } catch (error) {
     clearSession();
     throw error;
   }
+}
+
+export async function restoreSession() {
+  try {
+    const user = await request("/auth/me");
+    if (!["owner", "admin", "super_admin"].includes(String(user.role)))
+      throw new ApiError(403, "Доступ к админ-панели запрещён.");
+    setSessionUser(user);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      // The delegated owner may have been revoked while the original platform
+      // cookie remains valid, for example after transferring ownership.
+      try {
+        await request("/auth/return", { method: "POST" });
+        session.revision++;
+        const user = await request("/auth/me");
+        if (user.role !== "super_admin")
+          throw new ApiError(403, "Сеанс платформы завершён.");
+        setSessionUser(user);
+        return;
+      } catch (recoveryError) {
+        if (
+          recoveryError instanceof ApiError &&
+          [401, 403].includes(recoveryError.status)
+        ) {
+          clearSession();
+          session.restoreError = "";
+          return;
+        }
+        throw recoveryError;
+      }
+    }
+    throw error;
+  }
+}
+
+export async function logout() {
+  await request("/auth/logout", { method: "POST" });
+  clearSession();
 }
 
 export function rows<T = Row>(data: T[] | List<T>): T[] {
@@ -146,16 +197,15 @@ export async function allRows<T = Row>(
 }
 
 export async function downloadReport(params: Record<string, string>) {
-  const requestToken = session.token;
+  const requestRevision = session.revision;
   const response = await fetch(
     `/api/v1/admin/reports/export.csv${query(params)}`,
     {
-      headers: { Authorization: `Bearer ${requestToken}` },
-      credentials: "omit",
+      credentials: "same-origin",
       cache: "no-store",
     },
   );
-  if (response.status === 401 && session.token === requestToken) clearSession();
+  if (response.status === 401 && session.revision === requestRevision) clearSession();
   if (!response.ok)
     throw new ApiError(
       response.status,
@@ -180,38 +230,28 @@ export const roleLabel = (value: string) =>
 export async function enterOrganization(id: string) {
   if (session.user?.role !== "super_admin" || session.platform)
     throw new Error("Вход доступен из панели платформы.");
-  const original = { token: session.token, user: session.user };
-  const result = await request<{ access_token: string }>(
+  await request(
     `/platform/organizations/${id}/impersonate`,
     { method: "POST" },
   );
-  session.token = result.access_token;
+  session.revision++;
   try {
     const user = await request("/auth/me");
     if (user.role !== "owner")
       throw new Error("Не удалось открыть профиль руководителя.");
-    session.user = user;
-    session.platform = original;
+    setSessionUser(user);
   } catch (error) {
-    session.token = original.token;
-    session.user = original.user;
+    await request("/auth/return", { method: "POST" }).catch(() => {});
+    await restoreSession().catch(() => clearSession());
     throw error;
   }
 }
 export async function returnToPlatform() {
-  const original = session.platform;
-  if (!original) return;
-  session.token = original.token;
-  try {
-    const user = await request("/auth/me");
-    if (user.role !== "super_admin")
-      throw new Error("Сеанс платформы завершён.");
-    session.user = user;
-    session.platform = null;
-  } catch (error) {
-    clearSession();
-    throw error;
-  }
+  await request("/auth/return", { method: "POST" });
+  session.revision++;
+  await restoreSession();
+  if (session.user?.role !== "super_admin")
+    throw new Error("Сеанс платформы завершён.");
 }
 export async function uploadFile(
   file: File,
@@ -224,19 +264,19 @@ export async function uploadFile(
   form.append("title", title);
   form.append("kind", kind);
   form.append("subdivision_ids", JSON.stringify(subdivisionIds));
-  const requestToken = session.token;
+  const requestRevision = session.revision;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 300000);
   try {
     const response = await fetch("/api/v1/admin/media/upload", {
       method: "POST",
-      headers: { Authorization: `Bearer ${requestToken}` },
+      headers: csrfHeader,
       body: form,
-      credentials: "omit",
+      credentials: "same-origin",
       cache: "no-store",
       signal: controller.signal,
     });
-    if (response.status === 401 && session.token === requestToken)
+    if (response.status === 401 && session.revision === requestRevision)
       clearSession();
     if (!response.ok)
       throw new ApiError(
@@ -261,7 +301,7 @@ async function protectedResponse(
   value: string,
   assetId?: string,
 ): Promise<Response> {
-  const requestToken = session.token;
+  const requestRevision = session.revision;
   const path = assetId ? `/api/v1/admin/media/${assetId}/content` : value;
   const url = new URL(path, location.origin);
   if (
@@ -270,11 +310,10 @@ async function protectedResponse(
   )
     throw new Error("Для просмотра загрузите файл с устройства.");
   const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${requestToken}` },
-    credentials: "omit",
+    credentials: "same-origin",
     cache: "no-store",
   });
-  if (response.status === 401 && session.token === requestToken) clearSession();
+  if (response.status === 401 && session.revision === requestRevision) clearSession();
   if (!response.ok) throw new Error("Не удалось открыть файл.");
   return response;
 }

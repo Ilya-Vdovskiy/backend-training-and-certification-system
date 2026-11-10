@@ -10,12 +10,17 @@ import {
   type Row,
   type List,
 } from "../api";
+import ActionMenu from "../components/ActionMenu.vue";
+import { usePreferences } from "../preferences";
 const items = ref<Row[]>([]),
   courses = ref<Row[]>([]),
   loading = ref(true),
-  error = ref(""),
-  filter = ref(""),
-  offset = ref(0);
+  error = ref("");
+const {
+  course: filter,
+  status,
+  offset,
+} = usePreferences("exams", { course: "", status: "all", offset: 0 });
 const size = 50;
 async function load() {
   loading.value = true;
@@ -23,9 +28,9 @@ async function load() {
   try {
     const [exams, courseData] = await Promise.all([
       request<List>(
-        `/admin/exams${query({ limit: size, offset: offset.value, course_id: filter.value })}`,
+        `/admin/exams${query({ limit: size, offset: offset.value, course_id: filter.value, status: status.value })}`,
       ),
-      allRows("/admin/courses"),
+      allRows("/admin/courses?status=all"),
     ]);
     items.value = rows(exams);
     courses.value = rows(courseData);
@@ -49,7 +54,7 @@ async function action(item: Row, verb: "activate" | "archive") {
   }
 }
 onMounted(load);
-watch(filter, () => {
+watch([filter, status], () => {
   offset.value = 0;
   load();
 });
@@ -76,6 +81,15 @@ function changePage(direction: number) {
       <option v-for="course in courses" :key="course.id" :value="course.id">
         {{ course.title }}
       </option>
+    </select>
+    <select
+      v-model="status"
+      aria-label="Состояние тестов"
+      style="max-width: 220px"
+    >
+      <option value="all">Все тесты</option>
+      <option value="active">Активные</option>
+      <option value="archived">Неактивные / архив</option>
     </select>
   </div>
   <div v-if="error" class="error-box" role="alert">
@@ -118,7 +132,7 @@ function changePage(direction: number) {
             >
           </td>
           <td class="align-right">
-            <div class="page-actions" style="justify-content: flex-end">
+            <ActionMenu :label="`Действия: ${item.title}`">
               <RouterLink :to="`/exams/${item.id}`" class="link small"
                 >Открыть</RouterLink
               ><button
@@ -135,7 +149,7 @@ function changePage(direction: number) {
               >
                 Выключить
               </button>
-            </div>
+            </ActionMenu>
           </td>
         </tr>
       </tbody>
