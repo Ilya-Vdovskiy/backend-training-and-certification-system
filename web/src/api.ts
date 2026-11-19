@@ -124,8 +124,10 @@ export async function login(login: string, password: string) {
   session.revision++;
   try {
     const user = await request("/auth/me");
-    if (!["owner", "admin", "super_admin"].includes(String(user.role)))
-      throw new ApiError(403, "Доступ к админ-панели запрещён.");
+    if (
+      !["owner", "admin", "super_admin", "employee"].includes(String(user.role))
+    )
+      throw new ApiError(403, "Доступ к приложению запрещён.");
     setSessionUser(user);
   } catch (error) {
     clearSession();
@@ -136,8 +138,10 @@ export async function login(login: string, password: string) {
 export async function restoreSession() {
   try {
     const user = await request("/auth/me");
-    if (!["owner", "admin", "super_admin"].includes(String(user.role)))
-      throw new ApiError(403, "Доступ к админ-панели запрещён.");
+    if (
+      !["owner", "admin", "super_admin", "employee"].includes(String(user.role))
+    )
+      throw new ApiError(403, "Доступ к приложению запрещён.");
     setSessionUser(user);
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
@@ -205,7 +209,8 @@ export async function downloadReport(params: Record<string, string>) {
       cache: "no-store",
     },
   );
-  if (response.status === 401 && session.revision === requestRevision) clearSession();
+  if (response.status === 401 && session.revision === requestRevision)
+    clearSession();
   if (!response.ok)
     throw new ApiError(
       response.status,
@@ -230,10 +235,9 @@ export const roleLabel = (value: string) =>
 export async function enterOrganization(id: string) {
   if (session.user?.role !== "super_admin" || session.platform)
     throw new Error("Вход доступен из панели платформы.");
-  await request(
-    `/platform/organizations/${id}/impersonate`,
-    { method: "POST" },
-  );
+  await request(`/platform/organizations/${id}/impersonate`, {
+    method: "POST",
+  });
   session.revision++;
   try {
     const user = await request("/auth/me");
@@ -302,18 +306,26 @@ async function protectedResponse(
   assetId?: string,
 ): Promise<Response> {
   const requestRevision = session.revision;
-  const path = assetId ? `/api/v1/admin/media/${assetId}/content` : value;
+  const audience = session.user?.role === "employee" ? "employee" : "admin";
+  const path = assetId ? `/api/v1/${audience}/media/${assetId}/content` : value;
   const url = new URL(path, location.origin);
   if (
     url.origin !== location.origin ||
-    !/^\/api\/v1\/admin\/media\/[^/]+\/content$/.test(url.pathname)
+    !/^\/api\/v1\/(admin|employee)\/media\/[0-9a-f-]{36}\/content$/.test(
+      url.pathname,
+    )
   )
     throw new Error("Для просмотра загрузите файл с устройства.");
+  url.pathname = url.pathname.replace(
+    /^\/api\/v1\/(admin|employee)\//,
+    `/api/v1/${audience}/`,
+  );
   const response = await fetch(url, {
     credentials: "same-origin",
     cache: "no-store",
   });
-  if (response.status === 401 && session.revision === requestRevision) clearSession();
+  if (response.status === 401 && session.revision === requestRevision)
+    clearSession();
   if (!response.ok) throw new Error("Не удалось открыть файл.");
   return response;
 }

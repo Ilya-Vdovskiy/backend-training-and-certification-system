@@ -71,8 +71,8 @@ func (v Input) Validate() error {
 	if v.Category != "mandatory" && v.Category != "urgent" && v.Category != "additional" {
 		return fmt.Errorf("unsupported category: %w", errInvalid)
 	}
-	if v.Duration != nil && *v.Duration <= 0 {
-		return fmt.Errorf("duration must be positive: %w", errInvalid)
+	if v.Duration != nil && (*v.Duration <= 0 || *v.Duration > 2147483647) {
+		return fmt.Errorf("duration must be 1..2147483647: %w", errInvalid)
 	}
 	seenModules := map[int]bool{}
 	for _, m := range v.Modules {
@@ -82,7 +82,7 @@ func (v Input) Validate() error {
 		if n := utf8.RuneCountInString(strings.TrimSpace(m.Title)); n == 0 || n > 50 {
 			return fmt.Errorf("module title must contain 1 to 50 characters: %w", errInvalid)
 		}
-		if m.Position <= 0 || seenModules[m.Position] {
+		if m.Position <= 0 || m.Position > 2147483647 || seenModules[m.Position] {
 			return fmt.Errorf("module positions must be unique and positive: %w", errInvalid)
 		}
 		seenModules[m.Position] = true
@@ -91,7 +91,7 @@ func (v Input) Validate() error {
 			if b.ID != uuid.Nil {
 				return fmt.Errorf("block IDs are server assigned: %w", errInvalid)
 			}
-			if b.Position <= 0 || seenBlocks[b.Position] {
+			if b.Position <= 0 || b.Position > 2147483647 || seenBlocks[b.Position] {
 				return fmt.Errorf("block positions must be unique and positive: %w", errInvalid)
 			}
 			seenBlocks[b.Position] = true

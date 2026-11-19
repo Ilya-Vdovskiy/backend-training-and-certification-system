@@ -59,6 +59,10 @@ func Authenticate(verifier TokenVerifier) Middleware {
 				writeAuthError(w, http.StatusForbidden)
 				return
 			}
+			if strings.HasPrefix(r.URL.Path, "/api/v1/employee/") && principal.Role != "employee" {
+				writeAuthError(w, http.StatusForbidden)
+				return
+			}
 			next.ServeHTTP(w, r.WithContext(core_auth.WithPrincipal(r.Context(), principal)))
 		})
 	}

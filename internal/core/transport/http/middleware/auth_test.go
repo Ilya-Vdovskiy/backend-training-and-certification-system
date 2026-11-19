@@ -18,6 +18,38 @@ func (cookieTestVerifier) VerifyToken(_ context.Context, token string) (core_aut
 	}
 	return core_auth.Principal{}, http.ErrNoCookie
 }
+
+type roleVerifier struct{ role string }
+
+func (v roleVerifier) VerifyToken(context.Context, string) (core_auth.Principal, error) {
+	return core_auth.Principal{UserID: uuid.New(), OrganizationID: uuid.New(), Role: v.role}, nil
+}
+
+func TestEmployeeAndManagementRoutesStayIsolated(t *testing.T) {
+	for _, tc := range []struct {
+		role, path string
+		status     int
+	}{
+		{"employee", "/api/v1/admin/courses", 403},
+		{"employee", "/api/v1/employee/courses", 204},
+		{"owner", "/api/v1/employee/courses", 403},
+		{"admin", "/api/v1/employee/courses", 403},
+		{"super_admin", "/api/v1/employee/courses", 403},
+		{"employee", "/api/v1/auth/me", 204},
+		{"owner", "/api/v1/admin/courses", 204},
+	} {
+		t.Run(tc.role+tc.path, func(t *testing.T) {
+			h := Authenticate(roleVerifier{tc.role})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
+			r := httptest.NewRequest("GET", tc.path, nil)
+			r.Header.Set("Authorization", "Bearer test")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tc.status {
+				t.Fatalf("got %d, want %d", w.Code, tc.status)
+			}
+		})
+	}
+}
 func (cookieTestVerifier) CookieToken(r *http.Request) (string, bool) {
 	c, err := r.Cookie("lms_session")
 	if err != nil {

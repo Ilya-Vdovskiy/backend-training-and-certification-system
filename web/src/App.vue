@@ -2,36 +2,67 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
 import { gsap } from "gsap";
-import { logout as logoutSession, session, roleLabel, returnToPlatform } from "./api";
+import {
+  logout as logoutSession,
+  session,
+  roleLabel,
+  returnToPlatform,
+} from "./api";
 import { theme, toggleTheme } from "./theme";
 
 const route = useRoute();
 const router = useRouter();
 const menuOpen = ref(false);
 const menuPanel = ref<HTMLElement | null>(null);
+const menuTrigger = ref<HTMLButtonElement | null>(null);
 const online = ref(navigator.onLine);
 const isLogin = computed(() => route.path === "/login");
 const title = computed(() => String(route.meta.title || "Панель"));
+const employee = computed(() => session.user?.role === "employee");
+const home = computed(() =>
+  employee.value ? "/learn" : platform.value ? "/platform" : "/",
+);
+const employeeItems = [
+  { path: "/learn", label: "Главная", icon: "grid" },
+  { path: "/learn/courses", label: "Курсы", icon: "book" },
+  { path: "/learn/exams", label: "Тесты", icon: "check" },
+  { path: "/learn/knowledge", label: "Справочник", icon: "file" },
+  { path: "/learn/profile", label: "Профиль", icon: "people" },
+];
 const platform = computed(() => session.user?.role === "super_admin");
 const returnError = ref("");
 const items = computed(() =>
   platform.value
     ? [{ path: "/platform", label: "Организации", icon: "building" }]
-    : [
-        { path: "/", label: "Обзор", icon: "grid" },
-        { path: "/people", label: "Сотрудники", icon: "people" },
-        { path: "/subdivisions", label: "Подразделения", icon: "layers" },
-        { path: "/courses", label: "Курсы", icon: "book" },
-        { path: "/exams", label: "Тесты", icon: "check" },
-        { path: "/knowledge", label: "Справочник", icon: "file" },
-        { path: "/assignments", label: "Назначения", icon: "send" },
-        { path: "/analytics", label: "Аналитика", icon: "chart" },
-        { path: "/reports", label: "Отчёты", icon: "table" },
-        ...(session.user?.role === "owner"
-          ? [{ path: "/organization", label: "Организация", icon: "building" }]
-          : []),
-        { path: "/settings", label: "Настройки", icon: "settings" },
-      ],
+    : employee.value
+      ? [
+          ...employeeItems.slice(0, 4),
+          { path: "/learn/results", label: "Результаты", icon: "chart" },
+          { path: "/learn/notifications", label: "Уведомления", icon: "bell" },
+          employeeItems[4]!,
+        ]
+      : [
+          { path: "/", label: "Обзор", icon: "grid" },
+          { path: "/people", label: "Сотрудники", icon: "people" },
+          { path: "/subdivisions", label: "Подразделения", icon: "layers" },
+          { path: "/courses", label: "Курсы", icon: "book" },
+          { path: "/exams", label: "Тесты", icon: "check" },
+          { path: "/reviews", label: "Проверка ответов", icon: "review" },
+          { path: "/knowledge", label: "Справочник", icon: "file" },
+          { path: "/assignments", label: "Назначения", icon: "send" },
+          { path: "/analytics", label: "Аналитика", icon: "chart" },
+          { path: "/reports", label: "Отчёты", icon: "table" },
+          ...(session.user?.role === "owner"
+            ? [
+                {
+                  path: "/organization",
+                  label: "Организация",
+                  icon: "building",
+                },
+              ]
+            : []),
+          { path: "/settings", label: "Настройки", icon: "settings" },
+        ],
 );
 async function leaveOrganization() {
   returnError.value = "";
@@ -43,7 +74,21 @@ async function leaveOrganization() {
   }
 }
 
+function isActive(path: string) {
+  if (
+    employee.value &&
+    path === "/learn/exams" &&
+    route.path.startsWith("/learn/attempts/")
+  )
+    return true;
+  return (
+    route.path === path ||
+    (path !== home.value && route.path.startsWith(path + "/"))
+  );
+}
 const iconPaths: Record<string, string> = {
+  bell: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",
+  review: "M9 11l2 2 4-4M5 3h14v18H5zM9 17h6",
   grid: "M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z",
   people:
     "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
@@ -64,7 +109,9 @@ const iconPaths: Record<string, string> = {
 };
 
 function closeMenu() {
+  const wasOpen = menuOpen.value;
   menuOpen.value = false;
+  if (wasOpen) nextTick(() => menuTrigger.value?.focus());
 }
 async function logout() {
   returnError.value = "";
@@ -81,12 +128,32 @@ function setOnline() {
 }
 function keydown(event: KeyboardEvent) {
   if (event.key === "Escape") closeMenu();
+  if (menuOpen.value && event.key === "Tab") {
+    const controls = Array.from(
+      menuPanel.value?.querySelectorAll<HTMLElement>(
+        "a[href],button:not(:disabled)",
+      ) || [],
+    ).filter((element) => element.getClientRects().length);
+    const first = controls[0],
+      last = controls.at(-1);
+    if (event.shiftKey && document.activeElement === first) {
+      last?.focus();
+      event.preventDefault();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      first?.focus();
+      event.preventDefault();
+    }
+  }
 }
 watch(() => route.fullPath, closeMenu);
 watch(
   () => session.user,
   (user) => {
-    if (!user && route.path !== "/login") router.replace("/login");
+    if (!user)
+      setTimeout(() => {
+        if (!session.user && route.path !== "/login")
+          router.replace({ path: "/login", query: { next: route.fullPath } });
+      }, 0);
   },
 );
 watch(menuOpen, async (open) => {
@@ -118,10 +185,11 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <a v-if="!isLogin" href="#main" class="learn-skip-link">К содержимому</a>
   <RouterView v-if="isLogin" />
-  <div v-else class="app-shell">
+  <div v-else class="app-shell" :class="{ 'employee-shell': employee }">
     <aside class="sidebar" aria-label="Основная навигация">
-      <RouterLink to="/" class="brand" aria-label="Площадка, на главную"
+      <RouterLink :to="home" class="brand" aria-label="Площадка, на главную"
         ><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span
         ><span>площадка</span></RouterLink
       >
@@ -140,11 +208,8 @@ onUnmounted(() => {
           :key="item.path"
           :to="item.path"
           class="nav-item"
-          :class="{
-            active:
-              route.path === item.path ||
-              (item.path !== '/' && route.path.startsWith(item.path + '/')),
-          }"
+          :class="{ active: isActive(item.path) }"
+          :aria-current="isActive(item.path) ? 'page' : undefined"
           ><svg
             viewBox="0 0 24 24"
             fill="none"
@@ -166,9 +231,10 @@ onUnmounted(() => {
         </button>
       </div>
     </aside>
-    <div class="main-column">
+    <div class="main-column" :inert="menuOpen">
       <header class="topbar">
         <button
+          ref="menuTrigger"
           class="mobile-menu icon-button"
           type="button"
           aria-label="Открыть меню"
@@ -220,7 +286,39 @@ onUnmounted(() => {
         </div>
       </main>
     </div>
-    <div v-if="menuOpen" class="mobile-overlay" @click.self="closeMenu">
+    <nav
+      v-if="employee"
+      class="learn-mobile-nav"
+      :inert="menuOpen"
+      aria-label="Навигация обучения"
+    >
+      <RouterLink
+        v-for="item in employeeItems"
+        :key="item.path"
+        :to="item.path"
+        :class="{ active: isActive(item.path) }"
+        :aria-current="isActive(item.path) ? 'page' : undefined"
+        ><svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path :d="iconPaths[item.icon]" /></svg
+        ><span>{{ item.label }}</span></RouterLink
+      >
+    </nav>
+    <div
+      v-if="menuOpen"
+      class="mobile-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Мобильная навигация"
+      @click.self="closeMenu"
+    >
       <nav
         ref="menuPanel"
         class="mobile-panel"

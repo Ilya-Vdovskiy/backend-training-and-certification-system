@@ -253,7 +253,7 @@ func (h *Handler) changeActive(ctx context.Context, p coreauth.Principal, id uui
 	}
 	if !active {
 		var used bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.course_assignments WHERE organization_id=$1 AND (exam_id=$2 OR course_id=$3) AND status IN('assigned','in_progress','overdue')) OR EXISTS(SELECT 1 FROM lmsapp.exam_attempts WHERE organization_id=$1 AND exam_id=$2 AND status='in_progress')`, org, id, courseID).Scan(&used); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.course_assignments WHERE organization_id=$1 AND (exam_id=$2 OR course_id=$3) AND status IN('assigned','in_progress','overdue')) OR EXISTS(SELECT 1 FROM lmsapp.exam_attempts WHERE organization_id=$1 AND exam_id=$2 AND status IN('in_progress','pending_review'))`, org, id, courseID).Scan(&used); err != nil {
 			return Exam{}, err
 		}
 		if used {
@@ -262,6 +262,23 @@ func (h *Handler) changeActive(ctx context.Context, p coreauth.Principal, id uui
 	}
 	if _, err = tx.Exec(ctx, `UPDATE lmsapp.exams SET is_active=$3 WHERE organization_id=$1 AND id=$2`, org, id, active); err != nil {
 		return Exam{}, err
+	}
+	// Restoring a previously inactive linked test adds a required course unit.
+	// Recompute existing learners rather than leaving completed/100% stale.
+	if courseID != nil {
+		if _, err = tx.Exec(ctx, `WITH units AS(
+   SELECT p.id,p.user_id,p.status::text AS old_status,
+   (SELECT count(*) FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=$2)+(SELECT count(*) FROM lmsapp.exams e WHERE e.organization_id=$1 AND e.course_id=$2 AND e.is_active) AS total,
+   (SELECT count(*) FROM lmsapp.user_course_progress done WHERE done.organization_id=$1 AND done.user_id=p.user_id AND done.course_id=$2 AND done.lesson_block_id IS NOT NULL AND done.status='completed')+(SELECT count(*) FROM lmsapp.exams e WHERE e.organization_id=$1 AND e.course_id=$2 AND e.is_active AND EXISTS(SELECT 1 FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=p.user_id AND a.exam_id=e.id AND a.status='passed')) AS done
+   FROM lmsapp.user_course_progress p WHERE p.organization_id=$1 AND p.course_id=$2 AND p.module_id IS NULL AND p.lesson_block_id IS NULL
+  ) UPDATE lmsapp.user_course_progress p SET status=CASE WHEN u.total>0 AND u.done>=u.total THEN 'completed'::lmsapp.progress_status WHEN u.old_status='not_started' AND u.done=0 THEN 'not_started'::lmsapp.progress_status ELSE 'in_progress'::lmsapp.progress_status END,
+   progress_percent=CASE WHEN u.total>0 AND u.done>=u.total THEN 100 WHEN u.old_status='not_started' AND u.done=0 THEN 0 ELSE greatest(1,least(99,u.done*100/greatest(u.total,1)))::integer END,
+   completed_at=CASE WHEN u.total>0 AND u.done>=u.total THEN COALESCE(p.completed_at,NOW()) END FROM units u WHERE p.id=u.id`, org, courseID); err != nil {
+			return Exam{}, err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE lmsapp.course_assignments a SET status=CASE WHEN p.status='completed' THEN 'completed'::lmsapp.assignment_status ELSE 'in_progress'::lmsapp.assignment_status END,completed_at=p.completed_at FROM lmsapp.user_course_progress p WHERE a.organization_id=$1 AND a.course_id=$2 AND a.user_id=p.user_id AND p.organization_id=a.organization_id AND p.course_id=a.course_id AND p.module_id IS NULL AND p.lesson_block_id IS NULL AND a.status<>'cancelled' AND p.status<>'not_started'`, org, courseID); err != nil {
+			return Exam{}, err
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return Exam{}, err

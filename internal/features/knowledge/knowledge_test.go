@@ -33,6 +33,11 @@ func TestKnowledgeValidation(t *testing.T) {
 	if err := item.Validate(); err != nil {
 		t.Fatalf("valid service item: %v", err)
 	}
+	item.Position = 2147483648
+	if err := item.Validate(); err == nil {
+		t.Fatal("position exceeding PostgreSQL integer accepted")
+	}
+	item.Position = 1
 	item.Content = json.RawMessage(`"text"`)
 	if err := item.Validate(); err == nil {
 		t.Fatal("scalar content accepted")

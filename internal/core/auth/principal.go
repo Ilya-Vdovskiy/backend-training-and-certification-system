@@ -34,6 +34,12 @@ func CanManage(role string) bool {
 	}
 }
 
+// CanAuthenticate is deliberately separate from administrative permissions.
+// Signing in as an employee never grants access to management routes.
+func CanAuthenticate(role string) bool {
+	return role == "employee" || CanManage(role)
+}
+
 func (p Principal) OrganizationWide() bool { return p.Role == "owner" }
 
 func (p Principal) CanAccessSubdivision(id uuid.UUID) bool {

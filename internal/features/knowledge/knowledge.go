@@ -77,8 +77,8 @@ func (v ItemInput) Validate() error {
 	if n := utf8.RuneCountInString(strings.TrimSpace(v.Name)); n < 1 || n > 100 {
 		return fmt.Errorf("name must contain 1 to 100 characters: %w", errInvalid)
 	}
-	if v.Position < 1 {
-		return fmt.Errorf("position must be positive: %w", errInvalid)
+	if v.Position < 1 || v.Position > 2147483647 {
+		return fmt.Errorf("position must be 1..2147483647: %w", errInvalid)
 	}
 	var content any
 	if err := json.Unmarshal(v.Content, &content); err != nil {

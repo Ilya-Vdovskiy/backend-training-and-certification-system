@@ -17,10 +17,26 @@ import SettingsView from "./views/SettingsView.vue";
 import ProgressView from "./views/ProgressView.vue";
 import PlatformView from "./views/PlatformView.vue";
 import OrganizationView from "./views/OrganizationView.vue";
+import LearnDashboard from "./views/employee/LearnDashboard.vue";
+import LearnCourses from "./views/employee/LearnCourses.vue";
+import LearnCourse from "./views/employee/LearnCourse.vue";
+import LearnExams from "./views/employee/LearnExams.vue";
+import LearnExam from "./views/employee/LearnExam.vue";
+import LearnAttempt from "./views/employee/LearnAttempt.vue";
+import LearnResults from "./views/employee/LearnResults.vue";
+import LearnResult from "./views/employee/LearnResult.vue";
+import LearnKnowledge from "./views/employee/LearnKnowledge.vue";
+import LearnCollection from "./views/employee/LearnCollection.vue";
+import LearnMaterial from "./views/employee/LearnMaterial.vue";
+import LearnProfile from "./views/employee/LearnProfile.vue";
+import LearnNotifications from "./views/employee/LearnNotifications.vue";
+import ReviewList from "./views/employee/ReviewList.vue";
+import ReviewDetail from "./views/employee/ReviewDetail.vue";
 import { captureInvalid, clearFieldError } from "./forms";
 import { clearSession, restoreSession, session } from "./api";
 import "./install";
 import "./style.css";
+import "./employee/employee.css";
 
 const router = createRouter({
   history: createWebHistory(),
@@ -36,6 +52,81 @@ const router = createRouter({
       meta: { title: "Организации платформы", platform: true },
     },
     { path: "/", component: DashboardView, meta: { title: "Обзор" } },
+    {
+      path: "/learn",
+      component: LearnDashboard,
+      meta: { title: "Моё обучение", employee: true },
+    },
+    {
+      path: "/learn/courses",
+      component: LearnCourses,
+      meta: { title: "Мои курсы", employee: true },
+    },
+    {
+      path: "/learn/courses/:id",
+      component: LearnCourse,
+      meta: { title: "Прохождение курса", employee: true },
+    },
+    {
+      path: "/learn/exams",
+      component: LearnExams,
+      meta: { title: "Мои тесты", employee: true },
+    },
+    {
+      path: "/learn/exams/:id",
+      component: LearnExam,
+      meta: { title: "Инструктаж теста", employee: true },
+    },
+    {
+      path: "/learn/attempts/:id",
+      component: LearnAttempt,
+      meta: { title: "Прохождение теста", employee: true },
+    },
+    {
+      path: "/learn/results",
+      component: LearnResults,
+      meta: { title: "Результаты", employee: true },
+    },
+    {
+      path: "/learn/results/:id",
+      component: LearnResult,
+      meta: { title: "Результат теста", employee: true },
+    },
+    {
+      path: "/learn/knowledge",
+      component: LearnKnowledge,
+      meta: { title: "Справочник", employee: true },
+    },
+    {
+      path: "/learn/knowledge/:id",
+      component: LearnCollection,
+      meta: { title: "Коллекция", employee: true },
+    },
+    {
+      path: "/learn/knowledge/:id/items/:itemId",
+      component: LearnMaterial,
+      meta: { title: "Материал", employee: true },
+    },
+    {
+      path: "/learn/profile",
+      component: LearnProfile,
+      meta: { title: "Мой профиль", employee: true },
+    },
+    {
+      path: "/learn/notifications",
+      component: LearnNotifications,
+      meta: { title: "Уведомления", employee: true },
+    },
+    {
+      path: "/reviews",
+      component: ReviewList,
+      meta: { title: "Проверка ответов" },
+    },
+    {
+      path: "/reviews/:id",
+      component: ReviewDetail,
+      meta: { title: "Проверка попытки" },
+    },
     {
       path: "/people",
       component: RecordView,
@@ -119,11 +210,10 @@ const router = createRouter({
 router.beforeEach((to) => {
   if (!to.meta.public && !session.user)
     return { path: "/login", query: { next: to.fullPath } };
-  if (
-    session.user &&
-    session.user?.role === "super_admin" &&
-    !to.meta.platform
-  )
+  if (session.user?.role === "employee" && !to.meta.employee) return "/learn";
+  if (to.meta.employee && session.user?.role !== "employee")
+    return session.user?.role === "super_admin" ? "/platform" : "/";
+  if (session.user && session.user?.role === "super_admin" && !to.meta.platform)
     return "/platform";
   if (to.meta.platform && session.user?.role !== "super_admin") return "/";
   if (to.meta.owner && session.user?.role !== "owner") return "/";

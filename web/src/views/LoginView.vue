@@ -62,14 +62,36 @@ async function submit() {
           Курсы, аттестация и развитие сотрудников в одном рабочем пространстве.
         </p>
       </div>
-      <small>Панель администратора · {{ new Date().getFullYear() }}</small>
+      <small>Обучение команды · {{ new Date().getFullYear() }}</small>
     </aside>
     <main class="login-main">
       <form class="login-card" @submit.prevent="submit">
-        <h1>Войти в панель</h1>
+        <h1>Войти в Площадку</h1>
         <p>Используйте учётную запись вашей организации.</p>
+        <div
+          v-if="
+            route.query.reason === 'profile-updated' ||
+            route.query.reason === 'password-updated'
+          "
+          class="notice-box success-box"
+          role="status"
+        >
+          {{
+            route.query.reason === "profile-updated"
+              ? "Контакты сохранены. Войдите снова, чтобы продолжить."
+              : "Пароль изменён. Войдите с новым паролем."
+          }}
+        </div>
         <div v-if="error" class="error-box" role="alert">{{ error }}</div>
-        <button v-if="session.restoreError" type="button" class="text-button" :disabled="loading" @click="retryRestore">Повторить восстановление сеанса</button>
+        <button
+          v-if="session.restoreError"
+          type="button"
+          class="text-button"
+          :disabled="loading"
+          @click="retryRestore"
+        >
+          Повторить восстановление сеанса
+        </button>
         <div class="field">
           <label for="login">Логин</label
           ><input

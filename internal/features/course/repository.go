@@ -221,7 +221,7 @@ func (h *Handler) changeStatus(ctx context.Context, p coreauth.Principal, id uui
 	}
 	if status == "archived" {
 		var active bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.course_assignments a WHERE a.organization_id=$1 AND (a.course_id=$2 OR a.exam_id IN(SELECT id FROM lmsapp.exams WHERE organization_id=$1 AND course_id=$2)) AND a.status IN('assigned','in_progress','overdue')) OR EXISTS(SELECT 1 FROM lmsapp.exam_attempts WHERE organization_id=$1 AND course_id=$2 AND status='in_progress')`, org, id).Scan(&active); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.course_assignments a WHERE a.organization_id=$1 AND (a.course_id=$2 OR a.exam_id IN(SELECT id FROM lmsapp.exams WHERE organization_id=$1 AND course_id=$2)) AND a.status IN('assigned','in_progress','overdue')) OR EXISTS(SELECT 1 FROM lmsapp.exam_attempts WHERE organization_id=$1 AND course_id=$2 AND status IN('in_progress','pending_review'))`, org, id).Scan(&active); err != nil {
 			return Course{}, err
 		}
 		if active {

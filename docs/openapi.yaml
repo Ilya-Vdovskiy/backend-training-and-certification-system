@@ -1,6 +1,6 @@
 openapi: 3.1.0
-info: {title: Venue Training Admin API, version: 1.1.0, description: API платформы и организации. super_admin управляет платформой;
-    owner — одной организацией; admin — назначенными подразделениями.}
+info: {title: Venue Training API, version: 1.2.0, description: API платформы и организации. super_admin управляет платформой;
+    owner — одной организацией; admin — назначенными подразделениями; employee — своим обучением.}
 servers:
 - {url: /api/v1}
 security:
@@ -88,7 +88,7 @@ paths:
       operationId: currentAdmin
       responses:
         '200':
-          description: Current administrator
+          description: Current authenticated user (including employee)
           content:
             application/json:
               schema: {$ref: '#/components/schemas/CurrentAdmin'}
@@ -1150,6 +1150,54 @@ paths:
             application/octet-stream:
               schema: {type: string, format: binary}
         '404': {$ref: '#/components/responses/NotFound'}
+  /employee/dashboard:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1dashboard'
+  /employee/courses:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1courses'
+  /employee/courses/{id}:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1courses~1{id}'
+  /employee/courses/{id}/start:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1courses~1{id}~1start'
+  /employee/courses/{id}/blocks/{block_id}/complete:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1courses~1{id}~1blocks~1{block_id}~1complete'
+  /employee/exams:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1exams'
+  /employee/exams/{id}:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1exams~1{id}'
+  /employee/exams/{id}/attempts:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1exams~1{id}~1attempts'
+  /employee/attempts/{id}:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1attempts~1{id}'
+  /employee/attempts/{id}/answers:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1attempts~1{id}~1answers'
+  /employee/attempts/{id}/submit:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1attempts~1{id}~1submit'
+  /employee/results:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1results'
+  /employee/collections:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1collections'
+  /employee/collections/{id}:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1collections~1{id}'
+  /employee/collections/{id}/items:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1collections~1{id}~1items'
+  /employee/collections/{id}/items/{item_id}:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1collections~1{id}~1items~1{item_id}'
+  /employee/profile:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1profile'
+  /employee/notifications:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1notifications'
+  /employee/notifications/{id}/read:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1notifications~1{id}~1read'
+  /employee/notifications/read-all:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1notifications~1read-all'
+  /employee/media/{id}/content:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1media~1{id}~1content'
+  /admin/learning/reviews:
+    $ref: './employee-openapi.yaml#/paths/~1admin~1learning~1reviews'
+  /admin/learning/attempts/{id}:
+    $ref: './employee-openapi.yaml#/paths/~1admin~1learning~1attempts~1{id}'
+  /admin/learning/attempts/{id}/grade:
+    $ref: './employee-openapi.yaml#/paths/~1admin~1learning~1attempts~1{id}~1grade'
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer}
@@ -2014,6 +2062,7 @@ components:
           - integer
           - 'null'
           minimum: 1
+          maximum: 2147483647
         modules:
           type: array
           items: {$ref: '#/components/schemas/ModuleInput'}
@@ -2091,7 +2140,7 @@ components:
           - string
           - 'null'
         position: {type: integer, minimum: 1}
-        points: {type: integer, minimum: 1}
+        points: {type: integer, minimum: 1, maximum: 2147483647}
         options:
           type: array
           items: {$ref: '#/components/schemas/OptionInput'}
@@ -2128,11 +2177,13 @@ components:
           - integer
           - 'null'
           minimum: 1
+          maximum: 2147483647
         time_limit_minutes:
           type:
           - integer
           - 'null'
           minimum: 1
+          maximum: 153722867
         shuffle_questions: {type: boolean, default: false}
         shuffle_options: {type: boolean, default: false, deprecated: true, description: Retained for compatibility; new saves always
             set false.}

@@ -177,7 +177,7 @@ func writeCredentials(accounts []account) error {
 	report.WriteString("# Тестовые учётные записи\n\nТолько для локального тестирования. Пароли сгенерированы при заполнении БД; в базе хранятся только bcrypt-хеши.\n\n")
 	for _, employees := range []bool{false, true} {
 		if employees {
-			report.WriteString("## Сотрудники\n\nПанель сотрудника пока не реализована; эти учётные записи не входят в админку.\n\n")
+			report.WriteString("## Сотрудники\n\nЭти учётные записи предназначены для кабинета сотрудника и не дают доступа в админку.\n\n")
 		} else {
 			report.WriteString("## Руководители и администраторы\n\n")
 		}

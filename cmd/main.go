@@ -20,6 +20,7 @@ import (
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/course"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/exam"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/knowledge"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/learning"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/media"
 	organizationhttp "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/organization/transport/http"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/settings"
@@ -81,6 +82,8 @@ func main() {
 	examsHandler := exam.New(pool)
 	mediaHandler := media.NewHandler(pool)
 	knowledgeHandler := knowledge.New(pool)
+	learningHandler := learning.New(pool)
+	go learningHandler.Run(ctx)
 	settingsHandler := settings.NewHandler(pool)
 	assignmentsHandler := assignment.NewHandler(pool)
 	analyticsHandler := analytics.NewHandler(pool)
@@ -120,6 +123,7 @@ func main() {
 	apiVersionRouter.RegisterRoutes(examsHandler.Routes()...)
 	apiVersionRouter.RegisterRoutes(mediaHandler.Routes()...)
 	apiVersionRouter.RegisterRoutes(knowledgeHandler.Routes()...)
+	apiVersionRouter.RegisterRoutes(learningHandler.Routes()...)
 	apiVersionRouter.RegisterRoutes(settingsHandler.Routes()...)
 	apiVersionRouter.RegisterRoutes(assignmentsHandler.Routes()...)
 	apiVersionRouter.RegisterRoutes(analyticsHandler.Routes()...)

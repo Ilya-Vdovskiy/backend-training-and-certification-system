@@ -1,0 +1,3017 @@
+{
+  "version": "demo-learning/v1",
+  "organizations": [
+    {
+      "slug": "sever",
+      "id": "a2537e24-cf0a-57a9-b85e-76534c89434f",
+      "subdivision_ids": [
+        "4f64013a-403b-5988-92a4-6f3ea2fbe77e",
+        "8a4ddbe5-4da8-5ef4-9d3a-b4cf57c7fe7f"
+      ],
+      "user_ids": [
+        "51cdcff9-5046-5708-aec5-f6c512703ae2",
+        "bdd1e4db-66da-50c0-8c3f-bffd5f10bd34"
+      ],
+      "courses": [
+        {
+          "key": "sever/course/1",
+          "id": "3347115a-cc5c-5d7e-93e5-42a6cbc613e6",
+          "title": "Ориентация в пространстве",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "mandatory",
+          "status": "published",
+          "duration": 20,
+          "subdivision_ids": null,
+          "modules": [
+            {
+              "key": "sever/course/1/module/1",
+              "id": "19ac7a65-866e-5dda-a8fc-129e4a14371a",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "sever/course/1/module/1/block/1",
+                  "id": "e2d0f91a-3572-5012-a39c-dfe5f00a9e5d",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**Ориентация в пространстве.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "sever/course/1/module/1/block/2",
+                  "id": "c4875625-80af-515e-b5cf-733d0c572ec9",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "sever/course/1/module/1/block/3",
+                  "id": "a8960425-3513-5cd8-b5fe-492cc2853c4e",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "key": "sever/course/1/module/2",
+              "id": "fa909c70-226e-57c6-a4e2-d02d3a9b3a7c",
+              "title": "Практика",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 2,
+              "blocks": [
+                {
+                  "key": "sever/course/1/module/2/block/1",
+                  "id": "ab7c2e55-852f-56ce-bdb7-89a473ed6c3b",
+                  "type": "quote",
+                  "position": 1,
+                  "content": {
+                    "text": "Если информации не хватает, уточните её у ответственного сотрудника."
+                  }
+                },
+                {
+                  "key": "sever/course/1/module/2/block/2",
+                  "id": "02442cd7-2e9a-591c-b7d7-74c66873a7ad",
+                  "type": "warning",
+                  "position": 2,
+                  "content": {
+                    "text": "При угрозе безопасности прекратите обслуживание и следуйте локальной инструкции."
+                  }
+                },
+                {
+                  "key": "sever/course/1/module/2/block/3",
+                  "id": "f3d04522-0cc6-5727-9c43-aee905f984ee",
+                  "type": "text",
+                  "position": 3,
+                  "content": {
+                    "text": "**Ориентация в пространстве.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "sever/course/2",
+          "id": "583db041-c12f-5760-8881-582b1d80c556",
+          "title": "Безопасность гостей",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "urgent",
+          "status": "published",
+          "duration": 25,
+          "subdivision_ids": [
+            "4f64013a-403b-5988-92a4-6f3ea2fbe77e"
+          ],
+          "modules": [
+            {
+              "key": "sever/course/2/module/1",
+              "id": "2fd0e913-9d82-5a9b-bd31-4baed18c7797",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "sever/course/2/module/1/block/1",
+                  "id": "0d3cab62-f51f-5bb4-9172-b191a1c25889",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**Безопасность гостей.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "sever/course/2/module/1/block/2",
+                  "id": "f994e57f-4dd3-5304-8f13-4844e74fe913",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "sever/course/2/module/1/block/3",
+                  "id": "b0296d43-7334-50c6-be10-a1b0af0142f7",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "key": "sever/course/2/module/2",
+              "id": "282019ce-2574-5a1d-9ba8-961d40df2bdd",
+              "title": "Практика",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 2,
+              "blocks": [
+                {
+                  "key": "sever/course/2/module/2/block/1",
+                  "id": "b65b41f6-9ce9-5051-966e-6b1099da2019",
+                  "type": "quote",
+                  "position": 1,
+                  "content": {
+                    "text": "Если информации не хватает, уточните её у ответственного сотрудника."
+                  }
+                },
+                {
+                  "key": "sever/course/2/module/2/block/2",
+                  "id": "317f2d24-0d6c-55fe-9a7e-9e33e5336347",
+                  "type": "warning",
+                  "position": 2,
+                  "content": {
+                    "text": "При угрозе безопасности прекратите обслуживание и следуйте локальной инструкции."
+                  }
+                },
+                {
+                  "key": "sever/course/2/module/2/block/3",
+                  "id": "7cfded3a-d76a-5354-9d7b-a23906b4bb13",
+                  "type": "text",
+                  "position": 3,
+                  "content": {
+                    "text": "**Безопасность гостей.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "sever/course/3",
+          "id": "50feb45c-383a-506b-940f-a9c92366e193",
+          "title": "Работа с резидентами",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "additional",
+          "status": "published",
+          "duration": 30,
+          "subdivision_ids": [
+            "8a4ddbe5-4da8-5ef4-9d3a-b4cf57c7fe7f"
+          ],
+          "modules": [
+            {
+              "key": "sever/course/3/module/1",
+              "id": "5e43e837-29f6-577f-b578-c0dda150e7c0",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "sever/course/3/module/1/block/1",
+                  "id": "8b5d5c7e-bcab-5b0d-b92b-85dc76419430",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**Работа с резидентами.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "sever/course/3/module/1/block/2",
+                  "id": "7a161ab1-a9f3-5182-9125-96db4e5ede20",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "sever/course/3/module/1/block/3",
+                  "id": "d17132b9-421e-5d27-b094-3924da2750a1",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "key": "sever/course/3/module/2",
+              "id": "45d669f7-c6bc-57ac-b5c9-e6dfb30d7a10",
+              "title": "Практика",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 2,
+              "blocks": [
+                {
+                  "key": "sever/course/3/module/2/block/1",
+                  "id": "15e72f69-68f7-5539-b35c-c472a6369f34",
+                  "type": "quote",
+                  "position": 1,
+                  "content": {
+                    "text": "Если информации не хватает, уточните её у ответственного сотрудника."
+                  }
+                },
+                {
+                  "key": "sever/course/3/module/2/block/2",
+                  "id": "48693104-4ad6-5d6b-82b8-d1a661fc5c5d",
+                  "type": "warning",
+                  "position": 2,
+                  "content": {
+                    "text": "При угрозе безопасности прекратите обслуживание и следуйте локальной инструкции."
+                  }
+                },
+                {
+                  "key": "sever/course/3/module/2/block/3",
+                  "id": "b023aa19-78d0-5256-91b9-03076571010d",
+                  "type": "text",
+                  "position": 3,
+                  "content": {
+                    "text": "**Работа с резидентами.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "sever/course/4",
+          "id": "09ccb27a-e432-517e-9da2-408c7c55675e",
+          "title": "Стандарты коммуникации",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "additional",
+          "status": "published",
+          "duration": 35,
+          "subdivision_ids": null,
+          "modules": [
+            {
+              "key": "sever/course/4/module/1",
+              "id": "b2a7215f-e7e2-5147-a45d-30e455831c3a",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "sever/course/4/module/1/block/1",
+                  "id": "b1156a9c-97f4-594e-afa9-3df7e0efb76c",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**Стандарты коммуникации.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "sever/course/4/module/1/block/2",
+                  "id": "4368bc7d-c398-58af-8521-d263b340637b",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "sever/course/4/module/1/block/3",
+                  "id": "42fabdbe-e8d2-5ba9-8dd2-064f45c13015",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "key": "sever/course/4/module/2",
+              "id": "f5ecd698-1e33-5bcf-9230-4b72cfbd279e",
+              "title": "Практика",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 2,
+              "blocks": [
+                {
+                  "key": "sever/course/4/module/2/block/1",
+                  "id": "41c02e21-8e25-560a-9205-f73c13b0f225",
+                  "type": "quote",
+                  "position": 1,
+                  "content": {
+                    "text": "Если информации не хватает, уточните её у ответственного сотрудника."
+                  }
+                },
+                {
+                  "key": "sever/course/4/module/2/block/2",
+                  "id": "edd45992-d3f8-5ad6-a298-5a3866a04198",
+                  "type": "warning",
+                  "position": 2,
+                  "content": {
+                    "text": "При угрозе безопасности прекратите обслуживание и следуйте локальной инструкции."
+                  }
+                },
+                {
+                  "key": "sever/course/4/module/2/block/3",
+                  "id": "fb911232-db07-5e4e-aee3-6dac2415c0b2",
+                  "type": "text",
+                  "position": 3,
+                  "content": {
+                    "text": "**Стандарты коммуникации.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "sever/course/5",
+          "id": "51faf7b5-2a9c-5cd8-bcb8-d706173f8e7c",
+          "title": "План вводного курса",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "additional",
+          "status": "draft",
+          "duration": 40,
+          "subdivision_ids": [
+            "4f64013a-403b-5988-92a4-6f3ea2fbe77e"
+          ],
+          "modules": [
+            {
+              "key": "sever/course/5/module/1",
+              "id": "3c997e9a-6755-5108-819e-5cd985943621",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "sever/course/5/module/1/block/1",
+                  "id": "cc0b0180-8324-5ad6-b8f4-e0f6831ee7e4",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**План вводного курса.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "sever/course/5/module/1/block/2",
+                  "id": "d3b8ab97-357b-5835-8d75-6863b0891d31",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "sever/course/5/module/1/block/3",
+                  "id": "7ece59c2-2232-5a2c-8db6-ce8bf1cafa9d",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "sever/course/6",
+          "id": "b6fd8015-8f3a-5042-bb63-65284f67817a",
+          "title": "История пространства",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "additional",
+          "status": "archived",
+          "duration": 45,
+          "subdivision_ids": null,
+          "modules": [
+            {
+              "key": "sever/course/6/module/1",
+              "id": "0e50d07f-61b7-57c4-8d8e-f38ec293e401",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "sever/course/6/module/1/block/1",
+                  "id": "891f361e-3740-572d-a962-cb520d35835d",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**История пространства.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "sever/course/6/module/1/block/2",
+                  "id": "e336f7b6-994e-50e3-9138-331e2fb255c9",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "sever/course/6/module/1/block/3",
+                  "id": "faada536-8dc8-5b90-880b-793b030bc5f6",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "exams": [
+        {
+          "key": "sever/exam/1",
+          "id": "66fdec63-fe93-510a-91b7-f02bb58b5993",
+          "course_id": "3347115a-cc5c-5d7e-93e5-42a6cbc613e6",
+          "title": "Проверка вводного курса",
+          "description": "Проверьте знания на практических ситуациях.",
+          "passing_score_percent": 70,
+          "max_attempts": 3,
+          "time_limit_minutes": 20,
+          "shuffle_questions": true,
+          "shuffle_options": false,
+          "subdivision_ids": null,
+          "questions": [
+            {
+              "key": "sever/exam/1/question/1",
+              "id": "480920b1-f88e-52b7-b196-659ecff69092",
+              "type": "single_choice",
+              "question_text": "Что следует сделать при новом запросе гостя?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 1,
+              "points": 2,
+              "options": [
+                {
+                  "key": "sever/exam/1/question/1/option/1",
+                  "id": "e7591760-d58f-5ff6-bcff-6713ef059fe5",
+                  "option_text": "Уточнить запрос и проверить информацию",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "sever/exam/1/question/1/option/2",
+                  "id": "d4ce491e-9bbd-5159-b061-30db20f87d23",
+                  "option_text": "Предположить ответ",
+                  "position": 2,
+                  "is_correct": false
+                },
+                {
+                  "key": "sever/exam/1/question/1/option/3",
+                  "id": "53637c81-81df-555a-843f-baa300d9b51d",
+                  "option_text": "Не отвечать",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "sever/exam/1/question/2",
+              "id": "5b8a71af-2608-55be-8021-5908ca90307a",
+              "type": "multiple_choice",
+              "question_text": "Какие действия помогают безопасной работе?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 2,
+              "points": 3,
+              "options": [
+                {
+                  "key": "sever/exam/1/question/2/option/1",
+                  "id": "64ede5db-10da-538f-a8be-ce3a0d6ad45b",
+                  "option_text": "Проверить готовность зоны",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "sever/exam/1/question/2/option/2",
+                  "id": "3cc1bb3d-d4d6-5553-aab2-7e48eef46dfa",
+                  "option_text": "Сообщить о риске ответственному",
+                  "position": 2,
+                  "is_correct": true
+                },
+                {
+                  "key": "sever/exam/1/question/2/option/3",
+                  "id": "89aa4d05-c61b-5666-ab17-fd23e12e679b",
+                  "option_text": "Игнорировать замечание",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "sever/exam/1/question/3",
+              "id": "c89a3bfb-5636-5299-9d22-7943b8f08863",
+              "type": "free_text",
+              "question_text": "Опишите, как передать нерешённый вопрос коллеге.",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 3,
+              "points": 4,
+              "options": null
+            }
+          ]
+        },
+        {
+          "key": "sever/exam/2",
+          "id": "b40eea8e-f553-527c-a94d-fddd5d3f0e93",
+          "course_id": "50feb45c-383a-506b-940f-a9c92366e193",
+          "title": "Проверка работы с гостями",
+          "description": "Проверьте знания на практических ситуациях.",
+          "passing_score_percent": 80,
+          "max_attempts": 2,
+          "time_limit_minutes": 15,
+          "shuffle_questions": false,
+          "shuffle_options": false,
+          "subdivision_ids": [
+            "8a4ddbe5-4da8-5ef4-9d3a-b4cf57c7fe7f"
+          ],
+          "questions": [
+            {
+              "key": "sever/exam/2/question/1",
+              "id": "93c9a162-2780-50ee-ad22-12b07c5c85c4",
+              "type": "single_choice",
+              "question_text": "Что следует сделать при новом запросе гостя?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 1,
+              "points": 2,
+              "options": [
+                {
+                  "key": "sever/exam/2/question/1/option/1",
+                  "id": "4e17fac9-f17f-568c-a735-cd0d36cde1cd",
+                  "option_text": "Уточнить запрос и проверить информацию",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "sever/exam/2/question/1/option/2",
+                  "id": "17a21d48-119b-536a-b73f-e72ce147617e",
+                  "option_text": "Предположить ответ",
+                  "position": 2,
+                  "is_correct": false
+                },
+                {
+                  "key": "sever/exam/2/question/1/option/3",
+                  "id": "50664fc7-8d1b-56f8-b564-83fc1b6da2ad",
+                  "option_text": "Не отвечать",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "sever/exam/2/question/2",
+              "id": "52ef456d-04c7-58f4-ae77-169d99ee7a2a",
+              "type": "multiple_choice",
+              "question_text": "Какие действия помогают безопасной работе?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 2,
+              "points": 3,
+              "options": [
+                {
+                  "key": "sever/exam/2/question/2/option/1",
+                  "id": "a9f2c8a8-c745-5d39-bf10-0e53649e1c25",
+                  "option_text": "Проверить готовность зоны",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "sever/exam/2/question/2/option/2",
+                  "id": "ef73ee4d-1144-550c-bc62-5f02bf0d6bc4",
+                  "option_text": "Сообщить о риске ответственному",
+                  "position": 2,
+                  "is_correct": true
+                },
+                {
+                  "key": "sever/exam/2/question/2/option/3",
+                  "id": "b9c626ef-23fc-5d7f-9f8d-cc94f0b82b66",
+                  "option_text": "Игнорировать замечание",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "sever/exam/2/question/3",
+              "id": "82637a23-74af-51e5-bbf2-d8464c01713f",
+              "type": "free_text",
+              "question_text": "Опишите, как передать нерешённый вопрос коллеге.",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 3,
+              "points": 4,
+              "options": null
+            }
+          ]
+        },
+        {
+          "key": "sever/exam/3",
+          "id": "ba9f3900-ae1f-59c9-a5dd-9a04e2616bc9",
+          "course_id": null,
+          "title": "Самостоятельный тест по площадке",
+          "description": "Проверьте знания на практических ситуациях.",
+          "passing_score_percent": 60,
+          "max_attempts": null,
+          "time_limit_minutes": 10,
+          "shuffle_questions": true,
+          "shuffle_options": false,
+          "subdivision_ids": null,
+          "questions": [
+            {
+              "key": "sever/exam/3/question/1",
+              "id": "5d3ad921-b494-5039-bb50-1889a2558020",
+              "type": "single_choice",
+              "question_text": "Что следует сделать при новом запросе гостя?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 1,
+              "points": 2,
+              "options": [
+                {
+                  "key": "sever/exam/3/question/1/option/1",
+                  "id": "a14f4bef-f2dd-56eb-8bee-d5d5423c3c43",
+                  "option_text": "Уточнить запрос и проверить информацию",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "sever/exam/3/question/1/option/2",
+                  "id": "bd35f0ed-bac5-5a94-b138-0a7885c3b5d8",
+                  "option_text": "Предположить ответ",
+                  "position": 2,
+                  "is_correct": false
+                },
+                {
+                  "key": "sever/exam/3/question/1/option/3",
+                  "id": "321cb75c-c7ae-5991-ab6a-1fcf0a4ad40e",
+                  "option_text": "Не отвечать",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "sever/exam/3/question/2",
+              "id": "f89a6864-ec0b-5d16-9aa8-542bd76ee218",
+              "type": "multiple_choice",
+              "question_text": "Какие действия помогают безопасной работе?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 2,
+              "points": 3,
+              "options": [
+                {
+                  "key": "sever/exam/3/question/2/option/1",
+                  "id": "d1a80102-8c56-5f31-acf6-fc201cb01924",
+                  "option_text": "Проверить готовность зоны",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "sever/exam/3/question/2/option/2",
+                  "id": "368c79d6-539e-590a-bb26-1f7b44648f72",
+                  "option_text": "Сообщить о риске ответственному",
+                  "position": 2,
+                  "is_correct": true
+                },
+                {
+                  "key": "sever/exam/3/question/2/option/3",
+                  "id": "2634d432-b177-5d2f-a1b0-631a7fc4caee",
+                  "option_text": "Игнорировать замечание",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "sever/exam/3/question/3",
+              "id": "d0550375-10b4-5085-8ffd-27300a5fdd76",
+              "type": "free_text",
+              "question_text": "Опишите, как передать нерешённый вопрос коллеге.",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 3,
+              "points": 4,
+              "options": null
+            }
+          ]
+        }
+      ],
+      "collections": [
+        {
+          "key": "sever/collection/1",
+          "id": "69780e36-d2ca-5e5e-83e1-971616581fca",
+          "title": "Общий справочник",
+          "subtitle": "Материалы для быстрой подсказки",
+          "subdivision_ids": null,
+          "items": [
+            {
+              "key": "sever/collection/1/item/1",
+              "id": "2767de7a-53a6-5299-a23b-9ed778856b88",
+              "type": "information",
+              "name": "Подготовка переговорной",
+              "description": "Порядок подготовки рабочей зоны.",
+              "instructions": "1. Проверьте расписание.\n2. Подготовьте оборудование.\n3. Сообщите ответственному о готовности.",
+              "position": 1,
+              "content": {
+                "steps": [
+                  "Проверить расписание",
+                  "Подготовить зону",
+                  "Подтвердить готовность"
+                ]
+              }
+            },
+            {
+              "key": "sever/collection/1/item/2",
+              "id": "3b6a4e94-f792-542a-b4ee-184b76371b9f",
+              "type": "service",
+              "name": "Бронирование переговорной",
+              "description": "Последовательность обслуживания гостя.",
+              "instructions": "1. Уточните запрос.\n2. Проверьте доступность.\n3. Подтвердите детали.",
+              "position": 2,
+              "content": {
+                "steps": [
+                  "Уточнить запрос",
+                  "Проверить доступность",
+                  "Подтвердить результат"
+                ]
+              }
+            },
+            {
+              "key": "sever/collection/1/item/3",
+              "id": "43754805-616d-56f5-baa6-84e546b8e2cf",
+              "type": "information",
+              "name": "Контакты и эскалация",
+              "description": "К кому обратиться при сложном вопросе.",
+              "instructions": "**Сначала** сообщите дежурному администратору. При угрозе безопасности используйте локальный план действий.",
+              "position": 3,
+              "content": {
+                "sections": [
+                  "Дежурный администратор",
+                  "Ответственный за безопасность"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "key": "sever/collection/2",
+          "id": "f80f4807-d326-58f8-a0d4-1d6aa8e07b0a",
+          "title": "Рабочие инструкции",
+          "subtitle": "Материалы для быстрой подсказки",
+          "subdivision_ids": [
+            "4f64013a-403b-5988-92a4-6f3ea2fbe77e"
+          ],
+          "items": [
+            {
+              "key": "sever/collection/2/item/1",
+              "id": "1decb9fe-da25-5b58-9293-fd4f4279df06",
+              "type": "information",
+              "name": "Подготовка переговорной",
+              "description": "Порядок подготовки рабочей зоны.",
+              "instructions": "1. Проверьте расписание.\n2. Подготовьте оборудование.\n3. Сообщите ответственному о готовности.",
+              "position": 1,
+              "content": {
+                "steps": [
+                  "Проверить расписание",
+                  "Подготовить зону",
+                  "Подтвердить готовность"
+                ]
+              }
+            },
+            {
+              "key": "sever/collection/2/item/2",
+              "id": "fa3c0b39-dece-539a-ac5f-cf9df9a3e31d",
+              "type": "service",
+              "name": "Бронирование переговорной",
+              "description": "Последовательность обслуживания гостя.",
+              "instructions": "1. Уточните запрос.\n2. Проверьте доступность.\n3. Подтвердите детали.",
+              "position": 2,
+              "content": {
+                "steps": [
+                  "Уточнить запрос",
+                  "Проверить доступность",
+                  "Подтвердить результат"
+                ]
+              }
+            },
+            {
+              "key": "sever/collection/2/item/3",
+              "id": "92fee920-5dfe-515d-b029-19bf90ff7332",
+              "type": "information",
+              "name": "Контакты и эскалация",
+              "description": "К кому обратиться при сложном вопросе.",
+              "instructions": "**Сначала** сообщите дежурному администратору. При угрозе безопасности используйте локальный план действий.",
+              "position": 3,
+              "content": {
+                "sections": [
+                  "Дежурный администратор",
+                  "Ответственный за безопасность"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "assignments": [
+        {
+          "key": "sever/assignment/1",
+          "id": "26ff88dd-8c9e-5387-ba67-95b769cf1252",
+          "course_id": "3347115a-cc5c-5d7e-93e5-42a6cbc613e6",
+          "exam_id": null,
+          "subdivision_id": null,
+          "user_id": null,
+          "status": "assigned",
+          "due_days": 7
+        },
+        {
+          "key": "sever/assignment/2",
+          "id": "059f2ddb-f265-55f1-9af4-69dfe8319748",
+          "course_id": "3347115a-cc5c-5d7e-93e5-42a6cbc613e6",
+          "exam_id": null,
+          "subdivision_id": "4f64013a-403b-5988-92a4-6f3ea2fbe77e",
+          "user_id": null,
+          "status": "assigned",
+          "due_days": 7
+        },
+        {
+          "key": "sever/assignment/3",
+          "id": "4db654a1-d172-5ca7-ab7f-c14c6373b74d",
+          "course_id": "3347115a-cc5c-5d7e-93e5-42a6cbc613e6",
+          "exam_id": null,
+          "subdivision_id": null,
+          "user_id": "51cdcff9-5046-5708-aec5-f6c512703ae2",
+          "status": "assigned",
+          "due_days": 7
+        },
+        {
+          "key": "sever/assignment/4",
+          "id": "9d6d96a0-da4e-5a90-8f62-1a6b5c480650",
+          "course_id": "50feb45c-383a-506b-940f-a9c92366e193",
+          "exam_id": null,
+          "subdivision_id": null,
+          "user_id": "bdd1e4db-66da-50c0-8c3f-bffd5f10bd34",
+          "status": "assigned",
+          "due_days": 3
+        },
+        {
+          "key": "sever/assignment/5",
+          "id": "27ad66fe-fbcc-58ac-b483-376c591c72dd",
+          "course_id": null,
+          "exam_id": "b40eea8e-f553-527c-a94d-fddd5d3f0e93",
+          "subdivision_id": "8a4ddbe5-4da8-5ef4-9d3a-b4cf57c7fe7f",
+          "user_id": null,
+          "status": "assigned",
+          "due_days": 7
+        },
+        {
+          "key": "sever/assignment/6",
+          "id": "c2c2be36-7d02-5a1c-b43b-62859c37e642",
+          "course_id": null,
+          "exam_id": "ba9f3900-ae1f-59c9-a5dd-9a04e2616bc9",
+          "subdivision_id": null,
+          "user_id": "51cdcff9-5046-5708-aec5-f6c512703ae2",
+          "status": "overdue",
+          "due_days": -2
+        },
+        {
+          "key": "sever/assignment/7",
+          "id": "a78b0754-66fa-56c4-8756-b6f4f3d876a9",
+          "course_id": "09ccb27a-e432-517e-9da2-408c7c55675e",
+          "exam_id": null,
+          "subdivision_id": null,
+          "user_id": "51cdcff9-5046-5708-aec5-f6c512703ae2",
+          "status": "cancelled",
+          "due_days": -1
+        },
+        {
+          "key": "sever/assignment/8",
+          "id": "a24804b2-ebaf-56f1-8057-42f3fff60198",
+          "course_id": null,
+          "exam_id": "ba9f3900-ae1f-59c9-a5dd-9a04e2616bc9",
+          "subdivision_id": null,
+          "user_id": null,
+          "status": "assigned",
+          "due_days": 14
+        }
+      ]
+    },
+    {
+      "slug": "pulse",
+      "id": "c2b88e65-6bd4-5e59-bdb7-e9572f740fd8",
+      "subdivision_ids": [
+        "1c7c0ddf-95ec-5da9-b112-607babf0a058",
+        "88d5e5c6-12ae-52a0-b5c0-f663394e7a23"
+      ],
+      "user_ids": [
+        "4dc19970-9458-55cf-8c5c-78297fe416b8",
+        "fd1e2d57-42c8-59dd-92f9-ca0de6fb5959"
+      ],
+      "courses": [
+        {
+          "key": "pulse/course/1",
+          "id": "3b6447ef-867b-5d89-96f9-bad5abc4df1e",
+          "title": "Знакомство с площадкой",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "mandatory",
+          "status": "published",
+          "duration": 20,
+          "subdivision_ids": null,
+          "modules": [
+            {
+              "key": "pulse/course/1/module/1",
+              "id": "07994913-86ee-54ab-89ed-4140f4ec4866",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "pulse/course/1/module/1/block/1",
+                  "id": "e07b2b39-f0b4-5f35-89b3-311f28325bdf",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**Знакомство с площадкой.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "pulse/course/1/module/1/block/2",
+                  "id": "dd4022be-ea9c-5fbb-a1b3-bb98117929ef",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "pulse/course/1/module/1/block/3",
+                  "id": "be387065-9961-5a78-97ae-f0c40f8400c0",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "key": "pulse/course/1/module/2",
+              "id": "f8a2941e-a509-53fc-babf-b5144fea98bd",
+              "title": "Практика",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 2,
+              "blocks": [
+                {
+                  "key": "pulse/course/1/module/2/block/1",
+                  "id": "f18c0c5d-ba7e-56c4-99d2-505dc64351fd",
+                  "type": "quote",
+                  "position": 1,
+                  "content": {
+                    "text": "Если информации не хватает, уточните её у ответственного сотрудника."
+                  }
+                },
+                {
+                  "key": "pulse/course/1/module/2/block/2",
+                  "id": "4e398a8e-a04a-5be8-b2c9-f4c2e493c981",
+                  "type": "warning",
+                  "position": 2,
+                  "content": {
+                    "text": "При угрозе безопасности прекратите обслуживание и следуйте локальной инструкции."
+                  }
+                },
+                {
+                  "key": "pulse/course/1/module/2/block/3",
+                  "id": "10d971eb-80cb-50d2-b7fd-ed35a3f075b4",
+                  "type": "text",
+                  "position": 3,
+                  "content": {
+                    "text": "**Знакомство с площадкой.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "pulse/course/2",
+          "id": "c026e305-363d-5235-9592-f01025d2dcc2",
+          "title": "Безопасность мероприятий",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "urgent",
+          "status": "published",
+          "duration": 25,
+          "subdivision_ids": [
+            "1c7c0ddf-95ec-5da9-b112-607babf0a058"
+          ],
+          "modules": [
+            {
+              "key": "pulse/course/2/module/1",
+              "id": "bc8f33ce-3bbf-571d-be95-0a4b6773d550",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "pulse/course/2/module/1/block/1",
+                  "id": "3fe5b635-48c6-55f4-934e-aad84c523a84",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**Безопасность мероприятий.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "pulse/course/2/module/1/block/2",
+                  "id": "f0cc0170-af41-5755-ad78-5f9be100cbbc",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "pulse/course/2/module/1/block/3",
+                  "id": "73f0aaeb-f562-5b97-af1b-b195e9a56a08",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "key": "pulse/course/2/module/2",
+              "id": "f13e4003-e8fc-546e-aa02-6a0cc4b9bf79",
+              "title": "Практика",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 2,
+              "blocks": [
+                {
+                  "key": "pulse/course/2/module/2/block/1",
+                  "id": "55356a91-5013-5d41-8f65-16c19fa93e31",
+                  "type": "quote",
+                  "position": 1,
+                  "content": {
+                    "text": "Если информации не хватает, уточните её у ответственного сотрудника."
+                  }
+                },
+                {
+                  "key": "pulse/course/2/module/2/block/2",
+                  "id": "e8a805fc-31c2-58a6-b8e9-a6d2bc94e9c3",
+                  "type": "warning",
+                  "position": 2,
+                  "content": {
+                    "text": "При угрозе безопасности прекратите обслуживание и следуйте локальной инструкции."
+                  }
+                },
+                {
+                  "key": "pulse/course/2/module/2/block/3",
+                  "id": "4d6287e8-c4dd-586e-8100-792eedc68849",
+                  "type": "text",
+                  "position": 3,
+                  "content": {
+                    "text": "**Безопасность мероприятий.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "pulse/course/3",
+          "id": "b52e62a1-3cf7-5699-930f-75cd97727d23",
+          "title": "Встреча гостей",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "additional",
+          "status": "published",
+          "duration": 30,
+          "subdivision_ids": [
+            "88d5e5c6-12ae-52a0-b5c0-f663394e7a23"
+          ],
+          "modules": [
+            {
+              "key": "pulse/course/3/module/1",
+              "id": "97c8ac80-bc94-5b93-b71f-334dbebddfef",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "pulse/course/3/module/1/block/1",
+                  "id": "6bec6cfa-da48-5666-8a1a-6741d6cef24b",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**Встреча гостей.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "pulse/course/3/module/1/block/2",
+                  "id": "6a0c52cb-d02e-5b79-8017-561bbb1d7d25",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "pulse/course/3/module/1/block/3",
+                  "id": "4496ed4c-3c54-5c5d-bb4c-d6096d378ffa",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "key": "pulse/course/3/module/2",
+              "id": "76fdd0e0-f088-5cd5-b609-e48dcf657772",
+              "title": "Практика",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 2,
+              "blocks": [
+                {
+                  "key": "pulse/course/3/module/2/block/1",
+                  "id": "d3bb6ed9-145c-552c-a7f6-32cbbafbb7a6",
+                  "type": "quote",
+                  "position": 1,
+                  "content": {
+                    "text": "Если информации не хватает, уточните её у ответственного сотрудника."
+                  }
+                },
+                {
+                  "key": "pulse/course/3/module/2/block/2",
+                  "id": "dec6a4f0-8029-53d5-b551-e637ca01b683",
+                  "type": "warning",
+                  "position": 2,
+                  "content": {
+                    "text": "При угрозе безопасности прекратите обслуживание и следуйте локальной инструкции."
+                  }
+                },
+                {
+                  "key": "pulse/course/3/module/2/block/3",
+                  "id": "79da6a39-18ee-572c-9082-3aed6805b733",
+                  "type": "text",
+                  "position": 3,
+                  "content": {
+                    "text": "**Встреча гостей.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "pulse/course/4",
+          "id": "a2239385-a9a9-5973-9687-472237dceb7a",
+          "title": "Сервис на событии",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "additional",
+          "status": "published",
+          "duration": 35,
+          "subdivision_ids": null,
+          "modules": [
+            {
+              "key": "pulse/course/4/module/1",
+              "id": "fecb9967-f3a7-5f85-8775-628b3d36bbf0",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "pulse/course/4/module/1/block/1",
+                  "id": "4d6ee9b9-1d98-5cb4-aaa2-c7be9059ae29",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**Сервис на событии.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "pulse/course/4/module/1/block/2",
+                  "id": "11c2b195-9b01-5f2b-977d-7978697cc419",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "pulse/course/4/module/1/block/3",
+                  "id": "de6092c6-9f30-59ac-b4fa-7b86a3c0fa5c",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "key": "pulse/course/4/module/2",
+              "id": "39288852-b0aa-5040-8865-83a8dc93622e",
+              "title": "Практика",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 2,
+              "blocks": [
+                {
+                  "key": "pulse/course/4/module/2/block/1",
+                  "id": "fc3f9999-9eca-5c43-84ea-3dcf4d063db1",
+                  "type": "quote",
+                  "position": 1,
+                  "content": {
+                    "text": "Если информации не хватает, уточните её у ответственного сотрудника."
+                  }
+                },
+                {
+                  "key": "pulse/course/4/module/2/block/2",
+                  "id": "b389bf2d-d58b-5c33-9247-24b6cf40c48c",
+                  "type": "warning",
+                  "position": 2,
+                  "content": {
+                    "text": "При угрозе безопасности прекратите обслуживание и следуйте локальной инструкции."
+                  }
+                },
+                {
+                  "key": "pulse/course/4/module/2/block/3",
+                  "id": "40f2c432-4cc5-59eb-9629-da42f3ae27fc",
+                  "type": "text",
+                  "position": 3,
+                  "content": {
+                    "text": "**Сервис на событии.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "pulse/course/5",
+          "id": "89e3ae0f-72e9-5e39-be17-bcc03365b97a",
+          "title": "План сезонного обучения",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "additional",
+          "status": "draft",
+          "duration": 40,
+          "subdivision_ids": [
+            "1c7c0ddf-95ec-5da9-b112-607babf0a058"
+          ],
+          "modules": [
+            {
+              "key": "pulse/course/5/module/1",
+              "id": "16706cfa-494b-51a6-89c0-7b8aa40ca63b",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "pulse/course/5/module/1/block/1",
+                  "id": "22554d83-5b51-5398-8e9c-132d0225ce79",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**План сезонного обучения.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "pulse/course/5/module/1/block/2",
+                  "id": "4be2c6e8-36ac-577a-9cc8-1fa05fbfe3df",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "pulse/course/5/module/1/block/3",
+                  "id": "f5088a02-3d6b-53aa-864c-89fbd1629b87",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "pulse/course/6",
+          "id": "b60a02ec-9869-5007-bd22-5a600e05fb1f",
+          "title": "История клуба",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "additional",
+          "status": "archived",
+          "duration": 45,
+          "subdivision_ids": null,
+          "modules": [
+            {
+              "key": "pulse/course/6/module/1",
+              "id": "56bf295e-80ad-5d07-84e1-060c1e751167",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "pulse/course/6/module/1/block/1",
+                  "id": "2c6ffb78-207f-5ff9-9eb9-936c005f9c2b",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**История клуба.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "pulse/course/6/module/1/block/2",
+                  "id": "21768a32-89be-5807-8a75-188737a3d804",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "pulse/course/6/module/1/block/3",
+                  "id": "9ac39755-2e71-5033-b920-892a74bffaac",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "exams": [
+        {
+          "key": "pulse/exam/1",
+          "id": "25176bcd-d063-53a6-a5e4-0848f5ae67e4",
+          "course_id": "3b6447ef-867b-5d89-96f9-bad5abc4df1e",
+          "title": "Проверка вводного курса",
+          "description": "Проверьте знания на практических ситуациях.",
+          "passing_score_percent": 70,
+          "max_attempts": 3,
+          "time_limit_minutes": 20,
+          "shuffle_questions": true,
+          "shuffle_options": false,
+          "subdivision_ids": null,
+          "questions": [
+            {
+              "key": "pulse/exam/1/question/1",
+              "id": "39f8569a-7318-5876-8129-33289bfc559a",
+              "type": "single_choice",
+              "question_text": "Что следует сделать при новом запросе гостя?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 1,
+              "points": 2,
+              "options": [
+                {
+                  "key": "pulse/exam/1/question/1/option/1",
+                  "id": "2a3f952d-9a43-5fac-8e56-26d9c2bbf583",
+                  "option_text": "Уточнить запрос и проверить информацию",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "pulse/exam/1/question/1/option/2",
+                  "id": "6da3757a-3ad7-5eb8-8c87-b4f1dda45a5e",
+                  "option_text": "Предположить ответ",
+                  "position": 2,
+                  "is_correct": false
+                },
+                {
+                  "key": "pulse/exam/1/question/1/option/3",
+                  "id": "765f80e5-e085-5501-bc44-8dc006cd89d7",
+                  "option_text": "Не отвечать",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "pulse/exam/1/question/2",
+              "id": "8dfc5a2f-7a32-5204-b0db-d65dac9cafa8",
+              "type": "multiple_choice",
+              "question_text": "Какие действия помогают безопасной работе?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 2,
+              "points": 3,
+              "options": [
+                {
+                  "key": "pulse/exam/1/question/2/option/1",
+                  "id": "0d8617e8-887d-5bad-aaaa-79c432d24b37",
+                  "option_text": "Проверить готовность зоны",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "pulse/exam/1/question/2/option/2",
+                  "id": "46dc2591-9634-5634-82c8-339971464e24",
+                  "option_text": "Сообщить о риске ответственному",
+                  "position": 2,
+                  "is_correct": true
+                },
+                {
+                  "key": "pulse/exam/1/question/2/option/3",
+                  "id": "7512f5c2-72c8-5054-909a-e0b9c9a4518b",
+                  "option_text": "Игнорировать замечание",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "pulse/exam/1/question/3",
+              "id": "a57df57e-085c-5067-9e78-4d140dc292d3",
+              "type": "free_text",
+              "question_text": "Опишите, как передать нерешённый вопрос коллеге.",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 3,
+              "points": 4,
+              "options": null
+            }
+          ]
+        },
+        {
+          "key": "pulse/exam/2",
+          "id": "dbd5b600-22fc-5859-acea-07918a1cdd6c",
+          "course_id": "b52e62a1-3cf7-5699-930f-75cd97727d23",
+          "title": "Проверка работы с гостями",
+          "description": "Проверьте знания на практических ситуациях.",
+          "passing_score_percent": 80,
+          "max_attempts": 2,
+          "time_limit_minutes": 15,
+          "shuffle_questions": false,
+          "shuffle_options": false,
+          "subdivision_ids": [
+            "88d5e5c6-12ae-52a0-b5c0-f663394e7a23"
+          ],
+          "questions": [
+            {
+              "key": "pulse/exam/2/question/1",
+              "id": "af5f5500-bdbc-5992-b604-3b85ff781fe8",
+              "type": "single_choice",
+              "question_text": "Что следует сделать при новом запросе гостя?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 1,
+              "points": 2,
+              "options": [
+                {
+                  "key": "pulse/exam/2/question/1/option/1",
+                  "id": "98aad5eb-7aa0-56f9-ab5b-a671200fb141",
+                  "option_text": "Уточнить запрос и проверить информацию",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "pulse/exam/2/question/1/option/2",
+                  "id": "6d438fb3-0f0a-513c-87b4-cb984d1857af",
+                  "option_text": "Предположить ответ",
+                  "position": 2,
+                  "is_correct": false
+                },
+                {
+                  "key": "pulse/exam/2/question/1/option/3",
+                  "id": "86f0f2db-0ed0-5c67-a0aa-eccd8535e06e",
+                  "option_text": "Не отвечать",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "pulse/exam/2/question/2",
+              "id": "2edbf4ea-5c7c-5c49-ad8b-f683756756d4",
+              "type": "multiple_choice",
+              "question_text": "Какие действия помогают безопасной работе?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 2,
+              "points": 3,
+              "options": [
+                {
+                  "key": "pulse/exam/2/question/2/option/1",
+                  "id": "3bcad3bc-069c-5585-9e17-9755ff51d5d2",
+                  "option_text": "Проверить готовность зоны",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "pulse/exam/2/question/2/option/2",
+                  "id": "c2d7a108-31ec-5882-969b-2bc6c2f374f1",
+                  "option_text": "Сообщить о риске ответственному",
+                  "position": 2,
+                  "is_correct": true
+                },
+                {
+                  "key": "pulse/exam/2/question/2/option/3",
+                  "id": "76e60ec0-4d54-5534-9b26-72d720a2b39f",
+                  "option_text": "Игнорировать замечание",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "pulse/exam/2/question/3",
+              "id": "f17636c0-77a0-5054-a330-87f932f62bd4",
+              "type": "free_text",
+              "question_text": "Опишите, как передать нерешённый вопрос коллеге.",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 3,
+              "points": 4,
+              "options": null
+            }
+          ]
+        },
+        {
+          "key": "pulse/exam/3",
+          "id": "8cd11696-0139-5e2f-8422-d35403d800c1",
+          "course_id": null,
+          "title": "Самостоятельный тест по площадке",
+          "description": "Проверьте знания на практических ситуациях.",
+          "passing_score_percent": 60,
+          "max_attempts": null,
+          "time_limit_minutes": 10,
+          "shuffle_questions": true,
+          "shuffle_options": false,
+          "subdivision_ids": null,
+          "questions": [
+            {
+              "key": "pulse/exam/3/question/1",
+              "id": "ec33dac5-e945-5a31-97b3-fcca9d0ba770",
+              "type": "single_choice",
+              "question_text": "Что следует сделать при новом запросе гостя?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 1,
+              "points": 2,
+              "options": [
+                {
+                  "key": "pulse/exam/3/question/1/option/1",
+                  "id": "1e9f1c90-0ff0-5af2-aa16-b621613cd09a",
+                  "option_text": "Уточнить запрос и проверить информацию",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "pulse/exam/3/question/1/option/2",
+                  "id": "e2624ea8-9d9c-5296-83cc-72f72c8fa3c2",
+                  "option_text": "Предположить ответ",
+                  "position": 2,
+                  "is_correct": false
+                },
+                {
+                  "key": "pulse/exam/3/question/1/option/3",
+                  "id": "17de0d73-dcc9-54a5-89f6-7bf6edb570a4",
+                  "option_text": "Не отвечать",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "pulse/exam/3/question/2",
+              "id": "27dafda1-c601-580c-8da9-d26079330789",
+              "type": "multiple_choice",
+              "question_text": "Какие действия помогают безопасной работе?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 2,
+              "points": 3,
+              "options": [
+                {
+                  "key": "pulse/exam/3/question/2/option/1",
+                  "id": "bf091820-48d3-5193-a9eb-2b58feb1000e",
+                  "option_text": "Проверить готовность зоны",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "pulse/exam/3/question/2/option/2",
+                  "id": "70bd97cc-bde6-5c15-ae8d-b6679aa8ad7f",
+                  "option_text": "Сообщить о риске ответственному",
+                  "position": 2,
+                  "is_correct": true
+                },
+                {
+                  "key": "pulse/exam/3/question/2/option/3",
+                  "id": "372021b2-9327-5fcd-968c-a81798394b7e",
+                  "option_text": "Игнорировать замечание",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "pulse/exam/3/question/3",
+              "id": "0e31699e-bb13-5a54-abb3-958530c7edeb",
+              "type": "free_text",
+              "question_text": "Опишите, как передать нерешённый вопрос коллеге.",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 3,
+              "points": 4,
+              "options": null
+            }
+          ]
+        }
+      ],
+      "collections": [
+        {
+          "key": "pulse/collection/1",
+          "id": "3235d6c5-4054-5885-8341-532b8c232a40",
+          "title": "Общий справочник",
+          "subtitle": "Материалы для быстрой подсказки",
+          "subdivision_ids": null,
+          "items": [
+            {
+              "key": "pulse/collection/1/item/1",
+              "id": "78990820-6e1d-5871-99b5-f5894eb749d1",
+              "type": "information",
+              "name": "Подготовка зала к событию",
+              "description": "Порядок подготовки рабочей зоны.",
+              "instructions": "1. Проверьте расписание.\n2. Подготовьте оборудование.\n3. Сообщите ответственному о готовности.",
+              "position": 1,
+              "content": {
+                "steps": [
+                  "Проверить расписание",
+                  "Подготовить зону",
+                  "Подтвердить готовность"
+                ]
+              }
+            },
+            {
+              "key": "pulse/collection/1/item/2",
+              "id": "036e4a0d-01ce-5998-a4f3-9f70ab6abe85",
+              "type": "service",
+              "name": "Встреча группы гостей",
+              "description": "Последовательность обслуживания гостя.",
+              "instructions": "1. Уточните запрос.\n2. Проверьте доступность.\n3. Подтвердите детали.",
+              "position": 2,
+              "content": {
+                "steps": [
+                  "Уточнить запрос",
+                  "Проверить доступность",
+                  "Подтвердить результат"
+                ]
+              }
+            },
+            {
+              "key": "pulse/collection/1/item/3",
+              "id": "f9e08799-e933-5791-bb6c-a294752bfaf3",
+              "type": "information",
+              "name": "Контакты и эскалация",
+              "description": "К кому обратиться при сложном вопросе.",
+              "instructions": "**Сначала** сообщите дежурному администратору. При угрозе безопасности используйте локальный план действий.",
+              "position": 3,
+              "content": {
+                "sections": [
+                  "Дежурный администратор",
+                  "Ответственный за безопасность"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "key": "pulse/collection/2",
+          "id": "8648ebc7-384e-50a7-96ab-17542502b5d9",
+          "title": "Рабочие инструкции",
+          "subtitle": "Материалы для быстрой подсказки",
+          "subdivision_ids": [
+            "1c7c0ddf-95ec-5da9-b112-607babf0a058"
+          ],
+          "items": [
+            {
+              "key": "pulse/collection/2/item/1",
+              "id": "0abe9a3a-f9db-5d07-b6da-7e4dcf2c52db",
+              "type": "information",
+              "name": "Подготовка зала к событию",
+              "description": "Порядок подготовки рабочей зоны.",
+              "instructions": "1. Проверьте расписание.\n2. Подготовьте оборудование.\n3. Сообщите ответственному о готовности.",
+              "position": 1,
+              "content": {
+                "steps": [
+                  "Проверить расписание",
+                  "Подготовить зону",
+                  "Подтвердить готовность"
+                ]
+              }
+            },
+            {
+              "key": "pulse/collection/2/item/2",
+              "id": "b6a40c30-670f-5c28-a743-348e442d3af0",
+              "type": "service",
+              "name": "Встреча группы гостей",
+              "description": "Последовательность обслуживания гостя.",
+              "instructions": "1. Уточните запрос.\n2. Проверьте доступность.\n3. Подтвердите детали.",
+              "position": 2,
+              "content": {
+                "steps": [
+                  "Уточнить запрос",
+                  "Проверить доступность",
+                  "Подтвердить результат"
+                ]
+              }
+            },
+            {
+              "key": "pulse/collection/2/item/3",
+              "id": "fcf24786-8ced-5ff1-a918-334b8bb886ea",
+              "type": "information",
+              "name": "Контакты и эскалация",
+              "description": "К кому обратиться при сложном вопросе.",
+              "instructions": "**Сначала** сообщите дежурному администратору. При угрозе безопасности используйте локальный план действий.",
+              "position": 3,
+              "content": {
+                "sections": [
+                  "Дежурный администратор",
+                  "Ответственный за безопасность"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "assignments": [
+        {
+          "key": "pulse/assignment/1",
+          "id": "dd3627a0-3557-5902-8ceb-7296771d42cd",
+          "course_id": "3b6447ef-867b-5d89-96f9-bad5abc4df1e",
+          "exam_id": null,
+          "subdivision_id": null,
+          "user_id": null,
+          "status": "assigned",
+          "due_days": 7
+        },
+        {
+          "key": "pulse/assignment/2",
+          "id": "3da18794-7882-5132-bcea-80def3c128b0",
+          "course_id": "3b6447ef-867b-5d89-96f9-bad5abc4df1e",
+          "exam_id": null,
+          "subdivision_id": "1c7c0ddf-95ec-5da9-b112-607babf0a058",
+          "user_id": null,
+          "status": "assigned",
+          "due_days": 7
+        },
+        {
+          "key": "pulse/assignment/3",
+          "id": "033c3e12-9d1a-52fb-8728-0910a3aa7dd3",
+          "course_id": "3b6447ef-867b-5d89-96f9-bad5abc4df1e",
+          "exam_id": null,
+          "subdivision_id": null,
+          "user_id": "4dc19970-9458-55cf-8c5c-78297fe416b8",
+          "status": "assigned",
+          "due_days": 7
+        },
+        {
+          "key": "pulse/assignment/4",
+          "id": "23c56aa4-a105-52a7-9cc6-8f88cbcfeb93",
+          "course_id": "b52e62a1-3cf7-5699-930f-75cd97727d23",
+          "exam_id": null,
+          "subdivision_id": null,
+          "user_id": "fd1e2d57-42c8-59dd-92f9-ca0de6fb5959",
+          "status": "assigned",
+          "due_days": 3
+        },
+        {
+          "key": "pulse/assignment/5",
+          "id": "7635526d-827a-52a8-9783-54f78f5bff03",
+          "course_id": null,
+          "exam_id": "dbd5b600-22fc-5859-acea-07918a1cdd6c",
+          "subdivision_id": "88d5e5c6-12ae-52a0-b5c0-f663394e7a23",
+          "user_id": null,
+          "status": "assigned",
+          "due_days": 7
+        },
+        {
+          "key": "pulse/assignment/6",
+          "id": "d6a3a12e-baf5-5abc-8ebe-b41acd26fcb7",
+          "course_id": null,
+          "exam_id": "8cd11696-0139-5e2f-8422-d35403d800c1",
+          "subdivision_id": null,
+          "user_id": "4dc19970-9458-55cf-8c5c-78297fe416b8",
+          "status": "overdue",
+          "due_days": -2
+        },
+        {
+          "key": "pulse/assignment/7",
+          "id": "8ce49912-c380-541f-a35c-17946a313de0",
+          "course_id": "a2239385-a9a9-5973-9687-472237dceb7a",
+          "exam_id": null,
+          "subdivision_id": null,
+          "user_id": "4dc19970-9458-55cf-8c5c-78297fe416b8",
+          "status": "cancelled",
+          "due_days": -1
+        },
+        {
+          "key": "pulse/assignment/8",
+          "id": "07207db6-ea5a-54b3-99e8-8f4362e0c4a7",
+          "course_id": null,
+          "exam_id": "8cd11696-0139-5e2f-8422-d35403d800c1",
+          "subdivision_id": null,
+          "user_id": null,
+          "status": "assigned",
+          "due_days": 14
+        }
+      ]
+    },
+    {
+      "slug": "kontur",
+      "id": "21661a24-3a6e-5cba-a8e3-f6e49853704b",
+      "subdivision_ids": [
+        "e1e968b2-7377-5d13-a776-605cfd4ff88c",
+        "d3d88b01-fefb-59aa-aa7a-2c7cb80a2157"
+      ],
+      "user_ids": [
+        "209511f2-7a0f-5b2f-81ed-286b1012436a",
+        "3d4fdd86-5e68-5e95-9f41-2c76fe9bd175"
+      ],
+      "courses": [
+        {
+          "key": "kontur/course/1",
+          "id": "4230fd16-be50-5097-9d9a-16aebac1527f",
+          "title": "Навигация по площадке",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "mandatory",
+          "status": "published",
+          "duration": 20,
+          "subdivision_ids": null,
+          "modules": [
+            {
+              "key": "kontur/course/1/module/1",
+              "id": "96b45c2d-0176-567e-9d0b-0e04fa0847f1",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "kontur/course/1/module/1/block/1",
+                  "id": "06501d55-d67a-5535-ac79-eea612fc0ade",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**Навигация по площадке.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "kontur/course/1/module/1/block/2",
+                  "id": "5780acbe-8d5b-5fb0-a5ce-af7561599558",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "kontur/course/1/module/1/block/3",
+                  "id": "9493f9a7-7f21-5a1e-a0b7-bdd33fd648df",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "key": "kontur/course/1/module/2",
+              "id": "6ab19497-29ad-53ff-8813-5252622f185c",
+              "title": "Практика",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 2,
+              "blocks": [
+                {
+                  "key": "kontur/course/1/module/2/block/1",
+                  "id": "13fd7e11-35cc-5502-90e4-fcfc7c378e6f",
+                  "type": "quote",
+                  "position": 1,
+                  "content": {
+                    "text": "Если информации не хватает, уточните её у ответственного сотрудника."
+                  }
+                },
+                {
+                  "key": "kontur/course/1/module/2/block/2",
+                  "id": "f992059d-92cf-5b4a-a65a-3327d39252c3",
+                  "type": "warning",
+                  "position": 2,
+                  "content": {
+                    "text": "При угрозе безопасности прекратите обслуживание и следуйте локальной инструкции."
+                  }
+                },
+                {
+                  "key": "kontur/course/1/module/2/block/3",
+                  "id": "34b9b4d9-61c0-50a5-89af-14de2e11df1a",
+                  "type": "text",
+                  "position": 3,
+                  "content": {
+                    "text": "**Навигация по площадке.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "kontur/course/2",
+          "id": "f0d51e81-b215-57eb-ae94-34e4d6eba6f9",
+          "title": "Безопасность экспозиций",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "urgent",
+          "status": "published",
+          "duration": 25,
+          "subdivision_ids": [
+            "e1e968b2-7377-5d13-a776-605cfd4ff88c"
+          ],
+          "modules": [
+            {
+              "key": "kontur/course/2/module/1",
+              "id": "d9d8d5d8-9b73-581d-a4ed-f9915821f7d9",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "kontur/course/2/module/1/block/1",
+                  "id": "e5a67c4e-c4c4-5380-b1fc-d5f28ca40a6b",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**Безопасность экспозиций.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "kontur/course/2/module/1/block/2",
+                  "id": "41e58092-0e1a-5abb-a66d-b49b46aabab9",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "kontur/course/2/module/1/block/3",
+                  "id": "8624e829-bae1-545e-97ba-503c738e9bfe",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "key": "kontur/course/2/module/2",
+              "id": "37f98a2a-0c5f-57a5-bb13-4271833ffde0",
+              "title": "Практика",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 2,
+              "blocks": [
+                {
+                  "key": "kontur/course/2/module/2/block/1",
+                  "id": "df82f08f-fe7e-5a35-86bf-e2ad955007a0",
+                  "type": "quote",
+                  "position": 1,
+                  "content": {
+                    "text": "Если информации не хватает, уточните её у ответственного сотрудника."
+                  }
+                },
+                {
+                  "key": "kontur/course/2/module/2/block/2",
+                  "id": "b23381ec-1ee0-5f57-b372-6505ae6be726",
+                  "type": "warning",
+                  "position": 2,
+                  "content": {
+                    "text": "При угрозе безопасности прекратите обслуживание и следуйте локальной инструкции."
+                  }
+                },
+                {
+                  "key": "kontur/course/2/module/2/block/3",
+                  "id": "9ab23acb-1e78-548a-ba3c-12d54c724c79",
+                  "type": "text",
+                  "position": 3,
+                  "content": {
+                    "text": "**Безопасность экспозиций.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "kontur/course/3",
+          "id": "c27f426b-73d7-581a-8de0-d4c5c8cbf69d",
+          "title": "Помощь посетителю",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "additional",
+          "status": "published",
+          "duration": 30,
+          "subdivision_ids": [
+            "d3d88b01-fefb-59aa-aa7a-2c7cb80a2157"
+          ],
+          "modules": [
+            {
+              "key": "kontur/course/3/module/1",
+              "id": "9e821d9b-3745-5c2a-82cb-30db2e7c3ed5",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "kontur/course/3/module/1/block/1",
+                  "id": "90fb1688-cf16-54b1-ab50-61eed253cc56",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**Помощь посетителю.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "kontur/course/3/module/1/block/2",
+                  "id": "496d07f3-cca5-5b94-bebc-bace614a4165",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "kontur/course/3/module/1/block/3",
+                  "id": "534337e7-f13c-57d9-a203-3d0d444d0a14",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "key": "kontur/course/3/module/2",
+              "id": "dfdaf6da-b31e-580f-879a-8b7144f47175",
+              "title": "Практика",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 2,
+              "blocks": [
+                {
+                  "key": "kontur/course/3/module/2/block/1",
+                  "id": "acc027d7-17aa-5b3d-9015-1b42dcdaba52",
+                  "type": "quote",
+                  "position": 1,
+                  "content": {
+                    "text": "Если информации не хватает, уточните её у ответственного сотрудника."
+                  }
+                },
+                {
+                  "key": "kontur/course/3/module/2/block/2",
+                  "id": "d4bf8427-d836-5fa2-bd64-3039ec8d2f5f",
+                  "type": "warning",
+                  "position": 2,
+                  "content": {
+                    "text": "При угрозе безопасности прекратите обслуживание и следуйте локальной инструкции."
+                  }
+                },
+                {
+                  "key": "kontur/course/3/module/2/block/3",
+                  "id": "74a22059-7086-5d98-bfa7-ba9a87d123a3",
+                  "type": "text",
+                  "position": 3,
+                  "content": {
+                    "text": "**Помощь посетителю.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "kontur/course/4",
+          "id": "ac2b61dd-a851-5fb6-a36a-da6b597ea3ca",
+          "title": "Сервис мастерских",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "additional",
+          "status": "published",
+          "duration": 35,
+          "subdivision_ids": null,
+          "modules": [
+            {
+              "key": "kontur/course/4/module/1",
+              "id": "4c29b846-5888-5c6d-85c7-b52e1ea6f956",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "kontur/course/4/module/1/block/1",
+                  "id": "0221e513-1c78-5344-88c7-ea4fb979b788",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**Сервис мастерских.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "kontur/course/4/module/1/block/2",
+                  "id": "ab0f0c1e-e7ae-537a-b0e7-5b5c8db33588",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "kontur/course/4/module/1/block/3",
+                  "id": "79c85c80-f953-53bc-bd2a-00226ce70bbd",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "key": "kontur/course/4/module/2",
+              "id": "b9d6563e-3c14-562d-b581-fd33d4c9fcf9",
+              "title": "Практика",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 2,
+              "blocks": [
+                {
+                  "key": "kontur/course/4/module/2/block/1",
+                  "id": "11cae835-1aa7-52d9-b04a-8320bdbae6b8",
+                  "type": "quote",
+                  "position": 1,
+                  "content": {
+                    "text": "Если информации не хватает, уточните её у ответственного сотрудника."
+                  }
+                },
+                {
+                  "key": "kontur/course/4/module/2/block/2",
+                  "id": "4d6d1f5a-3080-5f15-a523-10fc7ac2d414",
+                  "type": "warning",
+                  "position": 2,
+                  "content": {
+                    "text": "При угрозе безопасности прекратите обслуживание и следуйте локальной инструкции."
+                  }
+                },
+                {
+                  "key": "kontur/course/4/module/2/block/3",
+                  "id": "e8ac9696-2f1e-5b6d-bb82-33d57733321e",
+                  "type": "text",
+                  "position": 3,
+                  "content": {
+                    "text": "**Сервис мастерских.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "kontur/course/5",
+          "id": "6f9a0006-e9ed-5089-9db1-7302274cdda0",
+          "title": "План новой выставки",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "additional",
+          "status": "draft",
+          "duration": 40,
+          "subdivision_ids": [
+            "e1e968b2-7377-5d13-a776-605cfd4ff88c"
+          ],
+          "modules": [
+            {
+              "key": "kontur/course/5/module/1",
+              "id": "97562daa-292a-5d97-baa9-fb5cf45f6f8c",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "kontur/course/5/module/1/block/1",
+                  "id": "326412ef-c56c-53a7-8502-1dc21cc2dfe7",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**План новой выставки.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "kontur/course/5/module/1/block/2",
+                  "id": "99f75104-4f22-5f27-9325-92a8c5a23fa6",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "kontur/course/5/module/1/block/3",
+                  "id": "a23c82c5-33fc-5b88-8544-e91fbe482473",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "kontur/course/6",
+          "id": "6e25e291-8b95-5434-a993-d1b98d6a86a0",
+          "title": "История центра",
+          "description": "Практический материал для команды площадки. Примеры адаптируются под локальные правила организации.",
+          "category": "additional",
+          "status": "archived",
+          "duration": 45,
+          "subdivision_ids": null,
+          "modules": [
+            {
+              "key": "kontur/course/6/module/1",
+              "id": "41d41fc3-680b-5b7e-b244-a9bba3199cda",
+              "title": "Основы",
+              "description": "Короткие инструкции и контрольные действия",
+              "position": 1,
+              "blocks": [
+                {
+                  "key": "kontur/course/6/module/1/block/1",
+                  "id": "71c9d57d-adf9-5e46-a004-c48eac77fb68",
+                  "type": "text",
+                  "position": 1,
+                  "content": {
+                    "text": "**История центра.** Проверьте текущую информацию у администратора перед сменой."
+                  }
+                },
+                {
+                  "key": "kontur/course/6/module/1/block/2",
+                  "id": "342557fb-6a0a-57fd-954c-32a47b96a00b",
+                  "type": "list",
+                  "position": 2,
+                  "content": {
+                    "items": [
+                      "Уточните запрос гостя",
+                      "Проверьте доступные ресурсы",
+                      "Подтвердите следующий шаг"
+                    ]
+                  }
+                },
+                {
+                  "key": "kontur/course/6/module/1/block/3",
+                  "id": "ffae2165-dfb6-58cd-9997-bf58e8360cb2",
+                  "type": "checklist",
+                  "position": 3,
+                  "content": {
+                    "items": [
+                      {
+                        "checked": false,
+                        "text": "Проверить готовность зоны"
+                      },
+                      {
+                        "checked": false,
+                        "text": "Сообщить команде о замечаниях"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "exams": [
+        {
+          "key": "kontur/exam/1",
+          "id": "e6b3d701-335b-5ceb-a050-836c7f7c08db",
+          "course_id": "4230fd16-be50-5097-9d9a-16aebac1527f",
+          "title": "Проверка вводного курса",
+          "description": "Проверьте знания на практических ситуациях.",
+          "passing_score_percent": 70,
+          "max_attempts": 3,
+          "time_limit_minutes": 20,
+          "shuffle_questions": true,
+          "shuffle_options": false,
+          "subdivision_ids": null,
+          "questions": [
+            {
+              "key": "kontur/exam/1/question/1",
+              "id": "0fbc35e4-f5e5-5b80-9941-db8179a5fa43",
+              "type": "single_choice",
+              "question_text": "Что следует сделать при новом запросе гостя?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 1,
+              "points": 2,
+              "options": [
+                {
+                  "key": "kontur/exam/1/question/1/option/1",
+                  "id": "18127bc1-e2d0-5ea1-ba22-47e08b5c022d",
+                  "option_text": "Уточнить запрос и проверить информацию",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "kontur/exam/1/question/1/option/2",
+                  "id": "4d9d5539-83a0-5d96-b6ef-fd91d5d543e9",
+                  "option_text": "Предположить ответ",
+                  "position": 2,
+                  "is_correct": false
+                },
+                {
+                  "key": "kontur/exam/1/question/1/option/3",
+                  "id": "d5fdd891-a436-5332-b8d6-e10e95f108c2",
+                  "option_text": "Не отвечать",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "kontur/exam/1/question/2",
+              "id": "9cf0d3c8-5334-5409-9225-9631d3f72954",
+              "type": "multiple_choice",
+              "question_text": "Какие действия помогают безопасной работе?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 2,
+              "points": 3,
+              "options": [
+                {
+                  "key": "kontur/exam/1/question/2/option/1",
+                  "id": "fc9b0444-26fc-55b0-8822-206ad341839c",
+                  "option_text": "Проверить готовность зоны",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "kontur/exam/1/question/2/option/2",
+                  "id": "bb390e78-9f70-5b34-b178-c600d420d2de",
+                  "option_text": "Сообщить о риске ответственному",
+                  "position": 2,
+                  "is_correct": true
+                },
+                {
+                  "key": "kontur/exam/1/question/2/option/3",
+                  "id": "7c93c0f8-a473-5d37-85e1-07de934ce411",
+                  "option_text": "Игнорировать замечание",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "kontur/exam/1/question/3",
+              "id": "1684dfd6-9c32-571d-8a13-1eb765696b27",
+              "type": "free_text",
+              "question_text": "Опишите, как передать нерешённый вопрос коллеге.",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 3,
+              "points": 4,
+              "options": null
+            }
+          ]
+        },
+        {
+          "key": "kontur/exam/2",
+          "id": "e16aa2b5-69eb-588e-b3ad-9c4ae3e77b8d",
+          "course_id": "c27f426b-73d7-581a-8de0-d4c5c8cbf69d",
+          "title": "Проверка работы с гостями",
+          "description": "Проверьте знания на практических ситуациях.",
+          "passing_score_percent": 80,
+          "max_attempts": 2,
+          "time_limit_minutes": 15,
+          "shuffle_questions": false,
+          "shuffle_options": false,
+          "subdivision_ids": [
+            "d3d88b01-fefb-59aa-aa7a-2c7cb80a2157"
+          ],
+          "questions": [
+            {
+              "key": "kontur/exam/2/question/1",
+              "id": "ede8f00b-f16f-54b6-8679-d3477264a11a",
+              "type": "single_choice",
+              "question_text": "Что следует сделать при новом запросе гостя?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 1,
+              "points": 2,
+              "options": [
+                {
+                  "key": "kontur/exam/2/question/1/option/1",
+                  "id": "b63d6429-c3e5-5bd0-a444-d3fda88125b6",
+                  "option_text": "Уточнить запрос и проверить информацию",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "kontur/exam/2/question/1/option/2",
+                  "id": "fe134ab3-2b1b-5727-ad2b-15ca5f913121",
+                  "option_text": "Предположить ответ",
+                  "position": 2,
+                  "is_correct": false
+                },
+                {
+                  "key": "kontur/exam/2/question/1/option/3",
+                  "id": "463a901a-fdaf-5370-b457-227836815a8a",
+                  "option_text": "Не отвечать",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "kontur/exam/2/question/2",
+              "id": "5d9f7795-355a-5ee8-bb4f-f287a3258fb7",
+              "type": "multiple_choice",
+              "question_text": "Какие действия помогают безопасной работе?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 2,
+              "points": 3,
+              "options": [
+                {
+                  "key": "kontur/exam/2/question/2/option/1",
+                  "id": "2eb095c2-e63b-5824-b32a-5c0e721a3774",
+                  "option_text": "Проверить готовность зоны",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "kontur/exam/2/question/2/option/2",
+                  "id": "ea5af34d-4518-5e4e-906b-dd359f8b9edb",
+                  "option_text": "Сообщить о риске ответственному",
+                  "position": 2,
+                  "is_correct": true
+                },
+                {
+                  "key": "kontur/exam/2/question/2/option/3",
+                  "id": "6bb33a37-0c1e-5321-a815-66ff09cb2978",
+                  "option_text": "Игнорировать замечание",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "kontur/exam/2/question/3",
+              "id": "81242567-71d7-5d15-8bd5-4f7fde659a65",
+              "type": "free_text",
+              "question_text": "Опишите, как передать нерешённый вопрос коллеге.",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 3,
+              "points": 4,
+              "options": null
+            }
+          ]
+        },
+        {
+          "key": "kontur/exam/3",
+          "id": "8a45f560-d0ad-5f97-b6dd-9ac576c9ca4f",
+          "course_id": null,
+          "title": "Самостоятельный тест по площадке",
+          "description": "Проверьте знания на практических ситуациях.",
+          "passing_score_percent": 60,
+          "max_attempts": null,
+          "time_limit_minutes": 10,
+          "shuffle_questions": true,
+          "shuffle_options": false,
+          "subdivision_ids": null,
+          "questions": [
+            {
+              "key": "kontur/exam/3/question/1",
+              "id": "bc3e8df3-8844-54c9-8ab1-7ac5e3090850",
+              "type": "single_choice",
+              "question_text": "Что следует сделать при новом запросе гостя?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 1,
+              "points": 2,
+              "options": [
+                {
+                  "key": "kontur/exam/3/question/1/option/1",
+                  "id": "22eeb6d3-e336-52a9-bca5-e038f335f76d",
+                  "option_text": "Уточнить запрос и проверить информацию",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "kontur/exam/3/question/1/option/2",
+                  "id": "59e039f5-1057-562c-bfca-001ef34d90bf",
+                  "option_text": "Предположить ответ",
+                  "position": 2,
+                  "is_correct": false
+                },
+                {
+                  "key": "kontur/exam/3/question/1/option/3",
+                  "id": "f8146994-5650-529f-a39a-2c991de5ac7c",
+                  "option_text": "Не отвечать",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "kontur/exam/3/question/2",
+              "id": "41e10c99-ad7c-5a03-8adc-95934291d449",
+              "type": "multiple_choice",
+              "question_text": "Какие действия помогают безопасной работе?",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 2,
+              "points": 3,
+              "options": [
+                {
+                  "key": "kontur/exam/3/question/2/option/1",
+                  "id": "e595082f-11e2-5007-aa69-29a3fdc116e7",
+                  "option_text": "Проверить готовность зоны",
+                  "position": 1,
+                  "is_correct": true
+                },
+                {
+                  "key": "kontur/exam/3/question/2/option/2",
+                  "id": "6c1f0a1a-f983-5290-80d6-a4079ef05d3d",
+                  "option_text": "Сообщить о риске ответственному",
+                  "position": 2,
+                  "is_correct": true
+                },
+                {
+                  "key": "kontur/exam/3/question/2/option/3",
+                  "id": "87a5f91f-08c1-54fd-b496-b8baf9e76afc",
+                  "option_text": "Игнорировать замечание",
+                  "position": 3,
+                  "is_correct": false
+                }
+              ]
+            },
+            {
+              "key": "kontur/exam/3/question/3",
+              "id": "cfc877d3-d9e3-5e30-892b-dfd7868c6025",
+              "type": "free_text",
+              "question_text": "Опишите, как передать нерешённый вопрос коллеге.",
+              "explanation": "Ориентируйтесь на регламент вашей площадки.",
+              "position": 3,
+              "points": 4,
+              "options": null
+            }
+          ]
+        }
+      ],
+      "collections": [
+        {
+          "key": "kontur/collection/1",
+          "id": "58c0bdbd-3b6d-5bb8-895e-16f7cfc3f71e",
+          "title": "Общий справочник",
+          "subtitle": "Материалы для быстрой подсказки",
+          "subdivision_ids": null,
+          "items": [
+            {
+              "key": "kontur/collection/1/item/1",
+              "id": "79b93ce8-388a-5800-a0ae-234c9daa4865",
+              "type": "information",
+              "name": "Подготовка зоны мастерской",
+              "description": "Порядок подготовки рабочей зоны.",
+              "instructions": "1. Проверьте расписание.\n2. Подготовьте оборудование.\n3. Сообщите ответственному о готовности.",
+              "position": 1,
+              "content": {
+                "steps": [
+                  "Проверить расписание",
+                  "Подготовить зону",
+                  "Подтвердить готовность"
+                ]
+              }
+            },
+            {
+              "key": "kontur/collection/1/item/2",
+              "id": "1499b8d6-a1db-5cee-8a56-ce08c015497a",
+              "type": "service",
+              "name": "Запись на мастерскую",
+              "description": "Последовательность обслуживания гостя.",
+              "instructions": "1. Уточните запрос.\n2. Проверьте доступность.\n3. Подтвердите детали.",
+              "position": 2,
+              "content": {
+                "steps": [
+                  "Уточнить запрос",
+                  "Проверить доступность",
+                  "Подтвердить результат"
+                ]
+              }
+            },
+            {
+              "key": "kontur/collection/1/item/3",
+              "id": "78a68b6c-7f2b-58ed-9a5c-ad9bc26728c5",
+              "type": "information",
+              "name": "Контакты и эскалация",
+              "description": "К кому обратиться при сложном вопросе.",
+              "instructions": "**Сначала** сообщите дежурному администратору. При угрозе безопасности используйте локальный план действий.",
+              "position": 3,
+              "content": {
+                "sections": [
+                  "Дежурный администратор",
+                  "Ответственный за безопасность"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "key": "kontur/collection/2",
+          "id": "d20f26a7-beb5-5523-977c-4fd280707559",
+          "title": "Рабочие инструкции",
+          "subtitle": "Материалы для быстрой подсказки",
+          "subdivision_ids": [
+            "e1e968b2-7377-5d13-a776-605cfd4ff88c"
+          ],
+          "items": [
+            {
+              "key": "kontur/collection/2/item/1",
+              "id": "fdd81395-b2ef-51d8-a7de-2c9683ad14ff",
+              "type": "information",
+              "name": "Подготовка зоны мастерской",
+              "description": "Порядок подготовки рабочей зоны.",
+              "instructions": "1. Проверьте расписание.\n2. Подготовьте оборудование.\n3. Сообщите ответственному о готовности.",
+              "position": 1,
+              "content": {
+                "steps": [
+                  "Проверить расписание",
+                  "Подготовить зону",
+                  "Подтвердить готовность"
+                ]
+              }
+            },
+            {
+              "key": "kontur/collection/2/item/2",
+              "id": "c9d961f0-27e0-5cc7-b445-704d26e92a61",
+              "type": "service",
+              "name": "Запись на мастерскую",
+              "description": "Последовательность обслуживания гостя.",
+              "instructions": "1. Уточните запрос.\n2. Проверьте доступность.\n3. Подтвердите детали.",
+              "position": 2,
+              "content": {
+                "steps": [
+                  "Уточнить запрос",
+                  "Проверить доступность",
+                  "Подтвердить результат"
+                ]
+              }
+            },
+            {
+              "key": "kontur/collection/2/item/3",
+              "id": "0928699a-5f94-5226-b52f-896cd4b09b7a",
+              "type": "information",
+              "name": "Контакты и эскалация",
+              "description": "К кому обратиться при сложном вопросе.",
+              "instructions": "**Сначала** сообщите дежурному администратору. При угрозе безопасности используйте локальный план действий.",
+              "position": 3,
+              "content": {
+                "sections": [
+                  "Дежурный администратор",
+                  "Ответственный за безопасность"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "assignments": [
+        {
+          "key": "kontur/assignment/1",
+          "id": "234c1e7e-ad6f-5b1c-8e87-37b905c6c175",
+          "course_id": "4230fd16-be50-5097-9d9a-16aebac1527f",
+          "exam_id": null,
+          "subdivision_id": null,
+          "user_id": null,
+          "status": "assigned",
+          "due_days": 7
+        },
+        {
+          "key": "kontur/assignment/2",
+          "id": "b3fa168f-cf0d-52af-ae5a-e5bb28359592",
+          "course_id": "4230fd16-be50-5097-9d9a-16aebac1527f",
+          "exam_id": null,
+          "subdivision_id": "e1e968b2-7377-5d13-a776-605cfd4ff88c",
+          "user_id": null,
+          "status": "assigned",
+          "due_days": 7
+        },
+        {
+          "key": "kontur/assignment/3",
+          "id": "1fbf786b-5406-5a8e-8574-bf6d5e5269c0",
+          "course_id": "4230fd16-be50-5097-9d9a-16aebac1527f",
+          "exam_id": null,
+          "subdivision_id": null,
+          "user_id": "209511f2-7a0f-5b2f-81ed-286b1012436a",
+          "status": "assigned",
+          "due_days": 7
+        },
+        {
+          "key": "kontur/assignment/4",
+          "id": "2ce7cbd1-2749-5fb0-82aa-82eaa560131f",
+          "course_id": "c27f426b-73d7-581a-8de0-d4c5c8cbf69d",
+          "exam_id": null,
+          "subdivision_id": null,
+          "user_id": "3d4fdd86-5e68-5e95-9f41-2c76fe9bd175",
+          "status": "assigned",
+          "due_days": 3
+        },
+        {
+          "key": "kontur/assignment/5",
+          "id": "59edf413-ee37-59b4-b8dd-b1b514e6f3ab",
+          "course_id": null,
+          "exam_id": "e16aa2b5-69eb-588e-b3ad-9c4ae3e77b8d",
+          "subdivision_id": "d3d88b01-fefb-59aa-aa7a-2c7cb80a2157",
+          "user_id": null,
+          "status": "assigned",
+          "due_days": 7
+        },
+        {
+          "key": "kontur/assignment/6",
+          "id": "ffd71532-f6ce-5b0d-9f4c-0109896d8fa1",
+          "course_id": null,
+          "exam_id": "8a45f560-d0ad-5f97-b6dd-9ac576c9ca4f",
+          "subdivision_id": null,
+          "user_id": "209511f2-7a0f-5b2f-81ed-286b1012436a",
+          "status": "overdue",
+          "due_days": -2
+        },
+        {
+          "key": "kontur/assignment/7",
+          "id": "f684c59d-6de1-50ae-b9d7-3a7055fba949",
+          "course_id": "ac2b61dd-a851-5fb6-a36a-da6b597ea3ca",
+          "exam_id": null,
+          "subdivision_id": null,
+          "user_id": "209511f2-7a0f-5b2f-81ed-286b1012436a",
+          "status": "cancelled",
+          "due_days": -1
+        },
+        {
+          "key": "kontur/assignment/8",
+          "id": "f35c6313-2313-55fe-98a8-03f25b43bd3e",
+          "course_id": null,
+          "exam_id": "8a45f560-d0ad-5f97-b6dd-9ac576c9ca4f",
+          "subdivision_id": null,
+          "user_id": null,
+          "status": "assigned",
+          "due_days": 14
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "assignments": 24,
+    "blocks": 90,
+    "collections": 6,
+    "course_subdivisions": 9,
+    "courses": 18,
+    "exam_subdivisions": 3,
+    "exams": 9,
+    "items": 18,
+    "layout_subdivisions": 3,
+    "modules": 30,
+    "options": 54,
+    "organizations": 3,
+    "questions": 27
+  }
+}

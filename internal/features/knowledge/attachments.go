@@ -23,13 +23,19 @@ func attachmentsForScope(ctx context.Context, q resourcescope.Queryer, p coreaut
 	if err := json.Unmarshal(content, &object); err != nil {
 		return content, nil
 	}
-	raw, present := object["attachments"]
-	if !present {
-		return content, nil
+	attachments := []any{}
+	if raw, present := object["attachments"]; present {
+		var ok bool
+		attachments, ok = raw.([]any)
+		if !ok || len(attachments) > 100 {
+			return nil, fmt.Errorf("attachments must be an array of at most 100 files: %w", errInvalid)
+		}
 	}
-	attachments, ok := raw.([]any)
-	if !ok || len(attachments) > 100 {
-		return nil, fmt.Errorf("attachments must be an array of at most 100 files: %w", errInvalid)
+	if _, present := object["media_asset_id"]; present {
+		attachments = append(attachments, object)
+	}
+	if len(attachments) == 0 {
+		return content, nil
 	}
 	for _, raw := range attachments {
 		item, ok := raw.(map[string]any)

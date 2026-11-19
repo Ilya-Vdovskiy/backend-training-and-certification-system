@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Площадка — администрирование",
+  "name": "Площадка — обучение команды",
   "short_name": "Площадка",
-  "description": "Управление обучением и аттестацией команд общественных пространств",
+  "description": "Курсы, тесты и справочник для команды общественного пространства",
   "lang": "ru",
   "start_url": "/",
   "scope": "/",
@@ -10,7 +10,17 @@
   "background_color": "#f2f4f3",
   "theme_color": "#f2f4f3",
   "icons": [
-    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
   ]
 }

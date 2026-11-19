@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	core_auth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
 	core_postgres_pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -349,5 +350,26 @@ func TestAdminScopesAreLoadedFromCurrentDatabaseState(t *testing.T) {
 	got, err = h.VerifyToken(context.Background(), token)
 	if err != nil || got.CanAccessSubdivision(scope) || got.ScopeIDs() == nil {
 		t.Fatal("revoked scope became organization-wide access")
+	}
+}
+
+func TestEmployeeSessionRequiresCurrentDepartmentWithoutManagementAccess(t *testing.T) {
+	department := uuid.New()
+	p := &tokenPool{org: uuid.New(), role: "employee", hash: "hash", updatedAt: time.Now().UTC().Truncate(time.Microsecond), scope: []uuid.UUID{department}}
+	h, err := NewHandler(p, []byte(strings.Repeat("k", 32)), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := h.sign(claims{Subject: uuid.New(), Expires: time.Now().Add(time.Minute).Unix(), Role: p.role, Revision: p.updatedAt.UnixNano(), PasswordDigest: passwordDigest(p.hash)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.VerifyToken(context.Background(), token)
+	if err != nil || len(got.SubdivisionIDs) != 1 || got.SubdivisionIDs[0] != department || core_auth.CanManage(got.Role) || got.CanAccessSubdivision(department) {
+		t.Fatalf("invalid employee permissions: %+v, %v", got, err)
+	}
+	p.scope = nil
+	if _, err := h.VerifyToken(context.Background(), token); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("employee retained access without an active department")
 	}
 }

@@ -4,8 +4,8 @@ export
 export PROJECT_ROOT=$(shell pwd)
 
 .PHONY: env-up env-down env-cleanup env-port-forwarder-up env-port-forwarder-down \
-	migrate-create migrate-action migrate-up migrate-down backend-system-run bootstrap seed-demo \
-	test frontend-install frontend-dev frontend-check frontend-build
+	migrate-create migrate-action migrate-up migrate-down backend-system-run bootstrap seed-demo seed-learning \
+	test verify-learning-api frontend-install frontend-dev frontend-check frontend-build
 
 define run-migration
 docker compose run --rm --no-deps postgres-migrate \
@@ -77,8 +77,15 @@ bootstrap: migrate-up env-port-forwarder-up
 seed-demo: migrate-up env-port-forwarder-up
 	@go run ./cmd/seed-demo
 
+seed-learning: migrate-up env-port-forwarder-up
+	@go run ./cmd/seed-learning
+
 test:
 	@go test ./cmd/... ./internal/...
+
+# Requires a disposable local API and explicit QA_ALLOW_WRITES=isolated.
+verify-learning-api:
+	@node scripts/verify-learning.mjs
 
 frontend-install:
 	@npm --prefix web ci
