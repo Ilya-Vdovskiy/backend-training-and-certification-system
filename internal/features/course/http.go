@@ -3,9 +3,11 @@ package course
 import (
 	"context"
 	"errors"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/adminapi"
 	"net/http"
 	"strconv"
 	"time"
+	"unicode/utf8"
 )
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -115,7 +117,18 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request, status string) 
 	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	item, err := h.changeStatus(ctx, p, id, status)
+	var notes []string
+	if status == "published" && r.Body != nil && r.ContentLength != 0 {
+		var input struct {
+			Notes string `json:"notes"`
+		}
+		if err := adminapi.Decode(r, &input); err != nil || utf8.RuneCountInString(input.Notes) > 4000 {
+			writeError(w, 400, "invalid publication notes")
+			return
+		}
+		notes = []string{input.Notes}
+	}
+	item, err := h.changeStatus(ctx, p, id, status, notes...)
 	if err != nil {
 		if errors.Is(err, errInvalid) {
 			writeError(w, 400, err.Error())

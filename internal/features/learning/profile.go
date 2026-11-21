@@ -104,6 +104,6 @@ func (h *Handler) patchProfile(w http.ResponseWriter, r *http.Request) {
 		respond(w, err)
 		return
 	}
-	v.RequiresReauth = true
+	v.RequiresReauth = false
 	adminapi.JSON(w, 200, v)
 }

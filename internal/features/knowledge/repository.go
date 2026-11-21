@@ -15,7 +15,7 @@ import (
 func (h *Handler) loadCollection(ctx context.Context, p coreauth.Principal, id uuid.UUID) (Collection, error) {
 	org := p.OrganizationID
 	var c Collection
-	err := h.db.QueryRow(ctx, `SELECT id,title,subtitle,is_active FROM lmsapp.layouts WHERE organization_id=$1 AND id=$2`, org, id).Scan(&c.ID, &c.Title, &c.Subtitle, &c.IsActive)
+	err := h.db.QueryRow(ctx, `SELECT id,title,subtitle,is_active,published_version FROM lmsapp.layouts WHERE organization_id=$1 AND id=$2`, org, id).Scan(&c.ID, &c.Title, &c.Subtitle, &c.IsActive, &c.PublishedVersion)
 	if err != nil {
 		return c, err
 	}

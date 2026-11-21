@@ -69,7 +69,7 @@ migrate-down: env-up
 backend-system-run: migrate-up env-port-forwarder-up
 	@export LOGGER_FOLDER="$${PROJECT_ROOT}/out/logs" && \
 	export POSTGRES_HOST=localhost && \
-	go run cmd/main.go
+	go run ./cmd
 
 bootstrap: migrate-up env-port-forwarder-up
 	@go run ./cmd/bootstrap

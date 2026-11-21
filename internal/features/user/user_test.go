@@ -77,3 +77,14 @@ func TestRestoreUserRespectsRoleAndSubdivision(t *testing.T) {
 		})
 	}
 }
+
+func TestEmailValidationMatchesDatabaseImportConstraint(t *testing.T) {
+	for _, invalid := range []string{"person@localhost", "person <person@example.org>", "имя@example.org", "person@example"} {
+		if validEmail(invalid) {
+			t.Fatalf("database-incompatible email accepted: %q", invalid)
+		}
+	}
+	if !validEmail("person.name+team@example.org") {
+		t.Fatal("valid email rejected")
+	}
+}

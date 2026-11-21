@@ -37,11 +37,11 @@ func validateAvatar(ctx context.Context, q resourcescope.Queryer, p coreauth.Pri
 	return resourcescope.Media(ctx, q, p, id, ids, "image")
 }
 func replaceScopes(ctx context.Context, tx pool.Tx, org, id uuid.UUID, ids []uuid.UUID) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM lmsapp.admin_subdivisions WHERE organization_id=$1 AND user_id=$2`, org, id); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM lmsapp.admin_subdivisions WHERE organization_id=$1 AND user_id=$2 AND NOT(subdivision_id=ANY($3::uuid[]))`, org, id, ids); err != nil {
 		return err
 	}
 	for _, sub := range ids {
-		if _, err := tx.Exec(ctx, `INSERT INTO lmsapp.admin_subdivisions(organization_id,user_id,subdivision_id) VALUES($1,$2,$3)`, org, id, sub); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO lmsapp.admin_subdivisions(organization_id,user_id,subdivision_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, org, id, sub); err != nil {
 			return err
 		}
 	}

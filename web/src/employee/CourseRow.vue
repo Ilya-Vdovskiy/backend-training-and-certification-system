@@ -10,7 +10,7 @@ defineProps<{ course: Row }>();
     <div class="learn-course-main">
       <div class="learn-row-kinds">
         <span class="muted small"
-          >{{ category(course.category)
+          >Версия {{ course.version || 1 }} · {{ category(course.category)
           }}<span v-if="course.duration">
             · {{ course.duration }} мин</span
           ></span

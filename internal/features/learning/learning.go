@@ -43,6 +43,8 @@ func (h *Handler) Routes() []server.Route {
 		{Method: "GET", Path: "/employee/results", Handler: h.results},
 		{Method: "GET", Path: "/employee/collections", Handler: h.collections},
 		{Method: "GET", Path: "/employee/collections/{id}", Handler: h.collection},
+		{Method: "POST", Path: "/employee/collections/{id}/acknowledge", Handler: h.acknowledge},
+		{Method: "GET", Path: "/employee/collections/{id}/versions", Handler: h.acknowledgedVersions},
 		{Method: "GET", Path: "/employee/collections/{id}/items", Handler: h.items},
 		{Method: "GET", Path: "/employee/collections/{id}/items/{item_id}", Handler: h.item},
 		{Method: "GET", Path: "/employee/profile", Handler: h.profile},

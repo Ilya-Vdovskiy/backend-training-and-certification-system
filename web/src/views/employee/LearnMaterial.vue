@@ -17,7 +17,7 @@ async function load() {
   error.value = "";
   try {
     item.value = await request<Row>(
-      `/employee/collections/${id}/items/${itemId}`,
+      `/employee/collections/${id}/items/${itemId}${route.query.version ? `?version=${route.query.version}` : ""}`,
     );
   } catch (cause) {
     error.value = (cause as Error).message;
@@ -30,10 +30,20 @@ onMounted(load);
 <template>
   <div class="page-head">
     <div>
-      <RouterLink :to="`/learn/knowledge/${id}`" class="link small"
+      <RouterLink
+        :to="`/learn/knowledge/${id}${item.version ? `?version=${item.version}` : ''}`"
+        class="link small"
         >← К коллекции</RouterLink
       >
       <h1 style="margin-top: 12px">{{ item.name || "Материал" }}</h1>
+      <p v-if="item.version" class="muted">
+        Версия {{ item.version }} ·
+        {{
+          item.acknowledged_at
+            ? "Ознакомление подтверждено"
+            : "Ознакомление ещё не подтверждено"
+        }}
+      </p>
     </div>
   </div>
   <EmployeeState :loading="loading" :error="error" @retry="load"

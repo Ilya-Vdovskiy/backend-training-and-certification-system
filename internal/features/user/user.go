@@ -74,6 +74,7 @@ func scan(s interface{ Scan(...any) error }) (User, error) {
 }
 
 var loginPattern = regexp.MustCompile(`^[a-zA-Z0-9_.@+-]{3,100}$`)
+var emailPattern = regexp.MustCompile(`(?i)^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$`)
 var phonePattern = regexp.MustCompile(`^\+[1-9][0-9]{7,14}$`)
 
 func parseHiredAt(value string) (time.Time, bool) {
@@ -98,7 +99,7 @@ func validLength(s string, min, max int) bool {
 }
 func validEmail(s string) bool {
 	a, err := mail.ParseAddress(s)
-	return err == nil && a.Address == s && len(s) <= 100
+	return err == nil && a.Address == s && len(s) <= 100 && emailPattern.MatchString(s)
 }
 func validRole(actor core_auth.Principal, role string) bool {
 	if actor.Role == "owner" {
@@ -126,6 +127,9 @@ func validStatus(s string) bool {
 func dbStatus(err error) int {
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) {
+		if pg.Code == "23514" && pg.ConstraintName == "organization_users_quota" {
+			return http.StatusConflict
+		}
 		switch pg.Code {
 		case "23505":
 			return http.StatusConflict
@@ -215,6 +219,11 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
+	var orgID uuid.UUID
+	if err = tx.QueryRow(ctx, `SELECT id FROM lmsapp.organizations WHERE id=$1 FOR UPDATE`, p.OrganizationID).Scan(&orgID); err != nil {
+		adminapi.Error(w, 503, "service unavailable")
+		return
+	}
 	if err = resourcescope.Validate(ctx, tx, p, appendUnique(v.SubdivisionIDs, v.SubdivisionID)); err != nil {
 		adminapi.Error(w, 400, "invalid subdivisions")
 		return
@@ -230,7 +239,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := scan(tx.QueryRow(ctx, `INSERT INTO lmsapp.users(organization_id,subdivision_id,last_name,first_name,middle_name,role,status,position,email,phone_number,hired_at,avatar_url,telegram,whatsapp,vk) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING `+columns, p.OrganizationID, v.SubdivisionID, strings.TrimSpace(v.LastName), strings.TrimSpace(v.FirstName), v.MiddleName, v.Role, v.Status, strings.TrimSpace(v.Position), strings.ToLower(v.Email), v.PhoneNumber, hiredAt, v.AvatarURL, v.Telegram, v.Whatsapp, v.VK))
 	if err == nil {
-		_, err = tx.Exec(ctx, `INSERT INTO lmsapp.auth_details(user_id,login,password_hash) VALUES($1,$2,$3)`, u.ID, strings.ToLower(v.Login), string(hash))
+		_, err = tx.Exec(ctx, `INSERT INTO lmsapp.auth_details(user_id,login,password_hash,must_change_password) VALUES($1,$2,$3,true)`, u.ID, strings.ToLower(v.Login), string(hash))
 	}
 	if err == nil && v.Role == "admin" {
 		err = replaceScopes(ctx, tx, p.OrganizationID, u.ID, v.SubdivisionIDs)
@@ -639,10 +648,10 @@ func (h *Handler) ResetCredentials(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
 	var updatedID uuid.UUID
-	err = h.pool.QueryRow(ctx, `UPDATE lmsapp.auth_details a SET login=COALESCE($4,a.login),password_hash=COALESCE($5,a.password_hash)
-		FROM lmsapp.users u WHERE a.user_id=u.id AND u.id=$1 AND u.organization_id=$2 AND u.archived_at IS NULL
-		AND ($3='owner' AND u.role IN ('admin','employee') OR $3='admin' AND u.role='employee' AND u.subdivision_id=ANY($6::uuid[]))
-		RETURNING a.user_id`, id, p.OrganizationID, p.Role, v.Login, hash, p.ScopeIDs()).Scan(&updatedID)
+	err = h.pool.QueryRow(ctx, `WITH managed_user AS MATERIALIZED (SELECT u.id FROM lmsapp.users u WHERE u.id=$1 AND u.organization_id=$2 AND u.archived_at IS NULL
+ AND ($3='owner' AND u.role IN ('admin','employee') OR $3='admin' AND u.role='employee' AND u.subdivision_id=ANY($6::uuid[])) FOR UPDATE)
+ UPDATE lmsapp.auth_details a SET login=COALESCE($4,a.login),password_hash=COALESCE($5,a.password_hash),must_change_password=CASE WHEN $5::text IS NOT NULL THEN true ELSE a.must_change_password END
+ FROM managed_user u WHERE a.user_id=u.id RETURNING a.user_id`, id, p.OrganizationID, p.Role, v.Login, hash, p.ScopeIDs()).Scan(&updatedID)
 	if errors.Is(err, core_postgres_pool.ErrNoRows) {
 		adminapi.Error(w, http.StatusNotFound, "user not found or change not allowed")
 		return

@@ -42,6 +42,16 @@ func NewPool(
 		return nil, fmt.Errorf("failed to parse env pgxpool config: %w", err)
 	}
 	pgxconfig.ConnConfig.ConnectTimeout = config.Timeout
+	if config.MaxConns > 0 {
+		pgxconfig.MaxConns = config.MaxConns
+		pgxconfig.MinConns = config.MinConns
+	}
+	if config.MaxConnLifetime > 0 {
+		pgxconfig.MaxConnLifetime = config.MaxConnLifetime
+	}
+	if config.MaxConnIdleTime > 0 {
+		pgxconfig.MaxConnIdleTime = config.MaxConnIdleTime
+	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, pgxconfig)
 	if err != nil {

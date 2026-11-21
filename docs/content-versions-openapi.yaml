@@ -1,0 +1,304 @@
+openapi: 3.0.3
+info:
+  title: Training content versions and standard acknowledgments
+  version: 1.0.0
+  description: Additive API contract. Existing CRUD fields remain unchanged. See content-versions.md for complete examples and scope rules.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+paths:
+  /admin/courses/{id}/versions:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    get:
+      summary: Read accessible course family history
+      responses:
+        "200":
+          description: Courses in descending version order; modules omitted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    {
+                      type: array,
+                      items: { $ref: "#/components/schemas/CourseVersion" },
+                    }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/courses/{id}/revision:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    post:
+      summary: Clone a published course into the next family draft with fresh structural IDs
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Notes" }
+      responses:
+        "201":
+          description: New draft Course, including copied modules and blocks
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CourseVersion" }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/courses/{id}/copy:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    post:
+      summary: Clone an independent course family at version 1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/Notes" }
+                - type: object
+                  properties:
+                    title: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        "201":
+          description: New independent draft Course
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CourseVersion" }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/courses/{id}/publish:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    post:
+      summary: Publish a draft once, recording author, time and notes
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Notes" }
+      responses:
+        "200":
+          description: Published Course
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CourseVersion" }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/collections/{id}/publish:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    post:
+      summary: Atomically publish a changed collection snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expected_version]
+              properties:
+                expected_version: { type: integer, minimum: 0 }
+                notes: { type: string, maxLength: 4000 }
+      responses:
+        "201":
+          description: Immutable publication; stale version or unchanged draft returns 409
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CollectionVersion" }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/collections/{id}/versions:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    get:
+      summary: Read publication history with snapshot previews
+      responses:
+        "200":
+          description: Publications in descending version order
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    {
+                      type: array,
+                      items: { $ref: "#/components/schemas/CollectionVersion" },
+                    }
+        default: { $ref: "#/components/responses/Error" }
+  /admin/collections/{id}/acknowledgments:
+    parameters:
+      [
+        { $ref: "#/components/parameters/ID" },
+        { $ref: "#/components/parameters/Version" },
+      ]
+    get:
+      summary: Read acknowledged and outstanding users within administrator scope
+      responses:
+        "200":
+          description: Counts and users are filtered to the caller scope; version defaults to current
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, version_id, total, acknowledged, items]
+                properties:
+                  version: { type: integer, minimum: 1 }
+                  version_id: { type: string, format: uuid }
+                  total: { type: integer, minimum: 0 }
+                  acknowledged: { type: integer, minimum: 0 }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        [
+                          user_id,
+                          first_name,
+                          last_name,
+                          subdivision_id,
+                          acknowledged_at,
+                        ]
+                      properties:
+                        user_id: { type: string, format: uuid }
+                        first_name: { type: string }
+                        last_name: { type: string }
+                        subdivision_id: { type: string, format: uuid }
+                        acknowledged_at:
+                          { type: string, format: date-time, nullable: true }
+        default: { $ref: "#/components/responses/Error" }
+  /employee/collections/{id}:
+    parameters:
+      [
+        { $ref: "#/components/parameters/ID" },
+        { $ref: "#/components/parameters/Version" },
+      ]
+    get:
+      summary: Read current publication or an authorized previously acknowledged snapshot
+      responses:
+        "200":
+          description: Published metadata; never draft metadata
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmployeeCollection" }
+        default: { $ref: "#/components/responses/Error" }
+  /employee/collections/{id}/versions:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    get:
+      summary: List current publication and this employee's accessible acknowledged versions
+      responses:
+        "200":
+          description: Accessible version history
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    {
+                      type: array,
+                      items:
+                        { $ref: "#/components/schemas/EmployeeCollection" },
+                    }
+        default: { $ref: "#/components/responses/Error" }
+  /employee/collections/{id}/acknowledge:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    post:
+      summary: Acknowledge the exact current published snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version_id]
+              additionalProperties: false
+              properties:
+                version_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Idempotent acknowledgment; repeat calls preserve original time
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version_id, acknowledged_at]
+                properties:
+                  version_id: { type: string, format: uuid }
+                  acknowledged_at: { type: string, format: date-time }
+        default: { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  parameters:
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Version:
+      name: version
+      in: query
+      schema: { type: integer, minimum: 1 }
+  responses:
+    Error:
+      description: 400 invalid input, 401 no session, 403 insufficient administrator scope, 404 missing or inaccessible resource, 409 state or uniqueness conflict
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [message]
+            properties:
+              message: { type: string }
+  schemas:
+    Notes:
+      type: object
+      properties:
+        notes: { type: string, maxLength: 4000 }
+    CourseVersion:
+      type: object
+      description: Additional existing Course fields and modules are retained.
+      required: [id, family_id, version, status, title, version_notes]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string, maxLength: 100 }
+        status: { type: string, enum: [draft, published, archived] }
+        family_id: { type: string, format: uuid }
+        version: { type: integer, minimum: 1 }
+        previous_version_id: { type: string, format: uuid, nullable: true }
+        published_at: { type: string, format: date-time, nullable: true }
+        published_by: { type: string, format: uuid, nullable: true }
+        published_by_name: { type: string, nullable: true }
+        version_notes: { type: string, maxLength: 4000 }
+    CollectionVersion:
+      type: object
+      required: [id, version, published_at, notes, snapshot]
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: integer, minimum: 1 }
+        published_at: { type: string, format: date-time }
+        published_by: { type: string, format: uuid, nullable: true }
+        published_by_name: { type: string, nullable: true }
+        notes: { type: string, maxLength: 4000 }
+        snapshot:
+          type: object
+          required: [id, title, subtitle, subdivision_ids, items]
+          properties:
+            id: { type: string, format: uuid }
+            title: { type: string }
+            subtitle: { type: string, nullable: true }
+            subdivision_ids:
+              { type: array, items: { type: string, format: uuid } }
+            items: { type: array, items: { type: object } }
+    EmployeeCollection:
+      type: object
+      required:
+        [
+          id,
+          title,
+          subtitle,
+          item_count,
+          version,
+          version_id,
+          published_at,
+          acknowledged_at,
+        ]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        subtitle: { type: string, nullable: true }
+        item_count: { type: integer, minimum: 0 }
+        version: { type: integer, minimum: 1 }
+        version_id: { type: string, format: uuid }
+        published_at: { type: string, format: date-time }
+        acknowledged_at: { type: string, format: date-time, nullable: true }

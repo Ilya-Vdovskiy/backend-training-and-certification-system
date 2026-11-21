@@ -1,0 +1,53 @@
+groups:
+  - name: lms-service
+    rules:
+      - alert: LMSUnavailable
+        expr: up{job="lms-api"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: API scrape is unavailable, action: Check API readiness and container logs on the VPS.}
+      - alert: LMSHighServerErrorRate
+        expr: sum(rate(lms_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(lms_http_requests_total[5m])), 0.001) > 0.05 and sum(rate(lms_http_requests_total[5m])) > 0.2
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: More than five percent of requests fail, action: Compare the current release and recent audit events.}
+      - alert: LMSHighLatency
+        expr: histogram_quantile(0.95, sum by (le) (rate(lms_http_request_duration_seconds_bucket[5m]))) > 1 and sum(rate(lms_http_request_duration_seconds_count[5m])) > 0.1
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: API p95 latency exceeds one second, action: Check database pool saturation and slow routes.}
+      - alert: LMSDatabaseUnavailable
+        expr: lms_db_probe_success == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: Database readiness probe fails, action: Check PostgreSQL health and free disk space.}
+      - alert: LMSDatabasePoolSaturated
+        expr: lms_db_pool_acquired / clamp_min(lms_db_pool_max, 1) > 0.9
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: Database pool exceeds ninety percent utilization, action: Inspect request load and blocked transactions before raising limits.}
+      - alert: LMSDiskLow
+        expr: lms_disk_available_bytes / clamp_min(lms_disk_total_bytes, 1) < 0.15
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: Less than fifteen percent media disk remains, action: Check uploads and encrypted backup retention.}
+      - alert: LMSDiskCritical
+        expr: lms_disk_available_bytes < 1073741824
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: Less than one GiB media disk remains, action: Restore capacity before accepting more uploads.}
+      - alert: LMSJobsBlocked
+        expr: lms_jobs_blocked > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: Learning background jobs remain blocked, action: Review job failures and maintenance lease status.}
+      - alert: LMSBackupStale
+        expr: lms_backup_last_success_timestamp_seconds == 0 or time() - lms_backup_last_success_timestamp_seconds > 90000
+        for: 15m
+        labels: {severity: critical}
+        annotations: {summary: No successful backup within twenty five hours, action: Run backup and a restore drill; inspect repository reachability.}
+      - alert: LMSAuditIncomplete
+        expr: lms_audit_incomplete_events > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: Audit mutations remain incomplete, action: Inspect interrupted writes and audit completion records.}

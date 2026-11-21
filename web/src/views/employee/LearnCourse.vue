@@ -130,6 +130,13 @@ onMounted(load);
         >← Мои курсы</RouterLink
       >
       <h1 style="margin-top: 12px">{{ course.title || "Курс" }}</h1>
+      <p class="muted">
+        Версия {{ course.version || 1
+        }}<span v-if="course.published_at">
+          · опубликована
+          {{ new Date(course.published_at).toLocaleDateString("ru-RU") }}</span
+        >
+      </p>
       <p>
         {{ category(course.category)
         }}<span v-if="course.duration"> · {{ course.duration }} мин</span> ·

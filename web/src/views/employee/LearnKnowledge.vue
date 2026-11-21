@@ -55,6 +55,14 @@ const { items, total, loading, error, load } = usePage(
           · {{ item.item_count }} материалов</span
         >
       </p>
+      <p class="small" :class="item.acknowledged_at ? 'muted' : 'danger-text'">
+        Версия {{ item.version }} ·
+        {{
+          item.acknowledged_at
+            ? "Ознакомление подтверждено"
+            : "Требуется ознакомление"
+        }}
+      </p>
       <span class="link small">Открыть коллекцию →</span></RouterLink
     ><EmployeePagination :page="page" :total="total" @change="load"
   /></EmployeeState>

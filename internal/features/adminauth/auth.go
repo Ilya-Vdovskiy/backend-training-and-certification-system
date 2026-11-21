@@ -53,6 +53,8 @@ type attempt struct {
 }
 
 type claims struct {
+	Session             uuid.UUID `json:"sid"`
+	ActorSession        uuid.UUID `json:"actor_sid,omitempty"`
 	Subject             uuid.UUID `json:"sub"`
 	Expires             int64     `json:"exp"`
 	PasswordDigest      string    `json:"pwd"`
@@ -149,6 +151,9 @@ func (h *Handler) Routes() []core_http_server.Route {
 		{Method: http.MethodGet, Path: "/auth/me", Handler: h.Me},
 		{Method: http.MethodPost, Path: "/auth/change-password", Handler: h.ChangePassword},
 		{Method: http.MethodPost, Path: "/auth/logout", Handler: h.Logout},
+		{Method: http.MethodGet, Path: "/auth/sessions", Handler: h.Sessions},
+		{Method: http.MethodDelete, Path: "/auth/sessions/{id}", Handler: h.RevokeSession},
+		{Method: http.MethodPost, Path: "/auth/sessions/revoke", Handler: h.RevokeSessions},
 		{Method: http.MethodPost, Path: "/auth/return", Handler: h.ReturnToPlatform},
 		{Method: http.MethodPost, Path: "/platform/organizations/{id}/impersonate", Handler: h.Impersonate},
 	}
@@ -184,12 +189,12 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	var id uuid.UUID
 	var role, hash string
-	var updatedAt time.Time
-	err := h.pool.QueryRow(ctx, `SELECT u.id, u.role::text, a.password_hash, u.updated_at
+	var revision int64
+	err := h.pool.QueryRow(ctx, `SELECT u.id, u.role::text, a.password_hash, u.security_revision
 		FROM lmsapp.auth_details a JOIN lmsapp.users u ON u.id=a.user_id
 		JOIN lmsapp.organizations v ON v.id=u.organization_id
 		WHERE lower(a.login)=lower($1) AND `+eligibleUser+` AND (u.role='super_admin' OR (v.is_active=true AND v.archived_at IS NULL))`, body.Login).
-		Scan(&id, &role, &hash, &updatedAt)
+		Scan(&id, &role, &hash, &revision)
 	if err != nil && !errors.Is(err, core_postgres_pool.ErrNoRows) {
 		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
 		return
@@ -204,7 +209,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	expires := time.Now().Add(h.ttl)
-	token, err := h.sign(claims{Subject: id, Expires: expires.Unix(), PasswordDigest: passwordDigest(hash), Role: role, Revision: updatedAt.UnixNano()})
+	token, err := h.issueSession(ctx, r, claims{Subject: id, Expires: expires.Unix(), PasswordDigest: passwordDigest(hash), Role: role, Revision: revision})
 	if err != nil {
 		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
 		return
@@ -225,6 +230,24 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") == "" && (hasCookie || platformCookieErr == nil || r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "") && !h.CheckCSRF(r) {
 		adminapi.Error(w, http.StatusForbidden, "invalid request origin")
 		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
+	defer cancel()
+	tokens := []string{}
+	if token, ok := h.CookieToken(r); ok {
+		tokens = append(tokens, token)
+	}
+	if cookie, err := r.Cookie(h.cookieName(PlatformCookie)); err == nil {
+		tokens = append(tokens, cookie.Value)
+	}
+	if value := r.Header.Get("Authorization"); strings.HasPrefix(value, "Bearer ") {
+		tokens = append(tokens, strings.TrimPrefix(value, "Bearer "))
+	}
+	for _, token := range tokens {
+		if err := h.revokeToken(ctx, token); err != nil {
+			adminapi.Error(w, 503, "could not revoke session")
+			return
+		}
 	}
 	h.clearCookie(w, SessionCookie)
 	h.clearCookie(w, PlatformCookie)
@@ -257,7 +280,7 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	if scope == nil {
 		scope = []uuid.UUID{}
 	}
-	body := map[string]any{"id": id, "organization_id": orgID, "organization_name": organizationName, "subdivision_id": subdivisionID, "subdivision_ids": scope, "first_name": first, "last_name": last, "role": role, "status": status, "email": email}
+	body := map[string]any{"id": id, "organization_id": orgID, "organization_name": organizationName, "subdivision_id": subdivisionID, "subdivision_ids": scope, "first_name": first, "last_name": last, "role": role, "status": status, "email": email, "must_change_password": p.MustChangePassword, "session_id": p.SessionID}
 	if p.ActorID != uuid.Nil {
 		var actorFirst, actorLast string
 		if err := h.pool.QueryRow(ctx, `SELECT first_name,last_name FROM lmsapp.users WHERE id=$1 AND role='super_admin' AND status='active'`, p.ActorID).Scan(&actorFirst, &actorLast); err != nil {
@@ -309,7 +332,8 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
 		return
 	}
-	tag, err := h.pool.Exec(ctx, `UPDATE lmsapp.auth_details SET password_hash=$3 WHERE user_id=$1 AND password_hash=$2`, p.UserID, oldHash, string(newHash))
+	tag, err := h.pool.Exec(ctx, `WITH locked_user AS MATERIALIZED (SELECT u.id FROM lmsapp.users u WHERE u.id=$1 AND u.organization_id=$4 AND `+eligibleUser+` FOR UPDATE)
+ UPDATE lmsapp.auth_details a SET password_hash=$3,must_change_password=false FROM locked_user u WHERE a.user_id=u.id AND a.password_hash=$2`, p.UserID, oldHash, string(newHash), p.OrganizationID)
 	if err != nil {
 		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
 		return
@@ -334,7 +358,7 @@ func (h *Handler) sign(c claims) (string, error) {
 		return "", err
 	}
 	payload := base64.RawURLEncoding.EncodeToString(b)
-	message := "v1." + payload
+	message := "v2." + payload
 	mac := hmac.New(sha256.New, h.key)
 	_, _ = mac.Write([]byte(message))
 	return message + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
@@ -343,7 +367,7 @@ func (h *Handler) sign(c claims) (string, error) {
 // VerifyToken validates the signature, expiry, and current account state on every request.
 func (h *Handler) VerifyToken(ctx context.Context, token string) (core_auth.Principal, error) {
 	parts := strings.Split(token, ".")
-	if len(parts) != 3 || parts[0] != "v1" || len(token) > 4096 {
+	if len(parts) != 3 || parts[0] != "v2" || len(token) > 4096 {
 		return core_auth.Principal{}, ErrUnauthorized
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
@@ -360,29 +384,41 @@ func (h *Handler) VerifyToken(ctx context.Context, token string) (core_auth.Prin
 		return core_auth.Principal{}, ErrUnauthorized
 	}
 	var c claims
-	if json.Unmarshal(b, &c) != nil || c.Subject == uuid.Nil || c.Expires <= time.Now().Unix() || c.Expires > time.Now().Add(24*time.Hour).Unix() {
+	if json.Unmarshal(b, &c) != nil || c.Subject == uuid.Nil || c.Session == uuid.Nil || c.Expires <= time.Now().Unix() || c.Expires > time.Now().Add(24*time.Hour).Unix() {
 		return core_auth.Principal{}, ErrUnauthorized
 	}
 	ctx, cancel := context.WithTimeout(ctx, h.pool.OpTimeout())
 	defer cancel()
 	var orgID uuid.UUID
 	var role, hash string
-	var updatedAt time.Time
-	err = h.pool.QueryRow(ctx, `SELECT u.organization_id, u.role::text, a.password_hash, u.updated_at
+	var revision int64
+	err = h.pool.QueryRow(ctx, `SELECT u.organization_id, u.role::text, a.password_hash, u.security_revision
 		FROM lmsapp.users u JOIN lmsapp.auth_details a ON a.user_id=u.id
 		JOIN lmsapp.organizations v ON v.id=u.organization_id
 		WHERE u.id=$1 AND `+eligibleUser+` AND (u.role='super_admin' OR (v.is_active=true AND v.archived_at IS NULL))`, c.Subject).
-		Scan(&orgID, &role, &hash, &updatedAt)
-	if err != nil || !core_auth.CanAuthenticate(role) || role != c.Role || updatedAt.UnixNano() != c.Revision || !hmac.Equal([]byte(c.PasswordDigest), []byte(passwordDigest(hash))) {
+		Scan(&orgID, &role, &hash, &revision)
+	if err != nil || !core_auth.CanAuthenticate(role) || role != c.Role || revision != c.Revision || !hmac.Equal([]byte(c.PasswordDigest), []byte(passwordDigest(hash))) {
 		return core_auth.Principal{}, ErrUnauthorized
 	}
-	p := core_auth.Principal{UserID: c.Subject, OrganizationID: orgID, Role: role, ActorID: c.Actor}
+	var mustChange bool
+	var actorSession *uuid.UUID
+	err = h.pool.QueryRow(ctx, `WITH valid_session AS MATERIALIZED (
+ SELECT s.id,a.must_change_password,s.actor_session_id FROM lmsapp.user_sessions s JOIN lmsapp.auth_details a ON a.user_id=s.user_id
+ WHERE s.id=$1 AND s.user_id=$2 AND s.token_hash=$3 AND s.security_revision=$4 AND s.revoked_at IS NULL AND s.expires_at>now()
+ ), touched AS (
+ UPDATE lmsapp.user_sessions s SET last_seen_at=now() FROM valid_session v
+ WHERE s.id=v.id AND s.revoked_at IS NULL AND s.last_seen_at<now()-interval '1 minute' RETURNING s.id
+ ) SELECT must_change_password,actor_session_id FROM valid_session`, c.Session, c.Subject, tokenHash(token), c.Revision).Scan(&mustChange, &actorSession)
+	if err != nil || c.Actor == uuid.Nil && actorSession != nil || c.Actor != uuid.Nil && (actorSession == nil || *actorSession != c.ActorSession) {
+		return core_auth.Principal{}, ErrUnauthorized
+	}
+	p := core_auth.Principal{SessionID: c.Session, ActorSessionID: c.ActorSession, MustChangePassword: mustChange, UserID: c.Subject, OrganizationID: orgID, Role: role, ActorID: c.Actor}
 	if c.Actor != uuid.Nil {
 		var actorOrg uuid.UUID
 		var actorRole, actorHash string
-		var actorUpdated time.Time
-		err := h.pool.QueryRow(ctx, `SELECT u.organization_id,u.role::text,a.password_hash,u.updated_at FROM lmsapp.users u JOIN lmsapp.auth_details a ON a.user_id=u.id WHERE u.id=$1 AND u.status='active' AND u.archived_at IS NULL`, c.Actor).Scan(&actorOrg, &actorRole, &actorHash, &actorUpdated)
-		if err != nil || actorRole != "super_admin" || role != "owner" || actorUpdated.UnixNano() != c.ActorRevision || !hmac.Equal([]byte(c.ActorPasswordDigest), []byte(passwordDigest(actorHash))) {
+		var actorRevision int64
+		err := h.pool.QueryRow(ctx, `SELECT u.organization_id,u.role::text,a.password_hash,u.security_revision FROM lmsapp.users u JOIN lmsapp.auth_details a ON a.user_id=u.id JOIN lmsapp.user_sessions ss ON ss.user_id=u.id AND ss.id=$2 AND ss.revoked_at IS NULL AND ss.expires_at>now() AND ss.security_revision=u.security_revision AND ss.actor_session_id IS NULL WHERE u.id=$1 AND u.status='active' AND u.archived_at IS NULL`, c.Actor, c.ActorSession).Scan(&actorOrg, &actorRole, &actorHash, &actorRevision)
+		if err != nil || actorRole != "super_admin" || role != "owner" || actorRevision != c.ActorRevision || !hmac.Equal([]byte(c.ActorPasswordDigest), []byte(passwordDigest(actorHash))) {
 			return core_auth.Principal{}, ErrUnauthorized
 		}
 	}
@@ -398,6 +434,9 @@ func (h *Handler) VerifyToken(ctx context.Context, token string) (core_auth.Prin
 	}
 	return p, nil
 }
+
+// ClientIP applies the configured trusted-proxy policy to public endpoint rate limits.
+func (h *Handler) ClientIP(r *http.Request) string { return h.clientIP(r) }
 
 func (h *Handler) clientIP(r *http.Request) string {
 	peer, _, err := net.SplitHostPort(r.RemoteAddr)

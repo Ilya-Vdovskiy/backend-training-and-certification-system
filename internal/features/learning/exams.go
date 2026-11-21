@@ -30,21 +30,26 @@ type ExamSummary struct {
 	CanStart            bool       `json:"can_start"`
 	LockedReason        *string    `json:"locked_reason"`
 	DueAt               *time.Time `json:"due_at"`
+	CycleStartedAt      *time.Time `json:"cycle_started_at"`
+	ProgramEnrollmentID *uuid.UUID `json:"program_enrollment_id"`
+	ProgramStepID       *uuid.UUID `json:"program_step_id"`
 }
 
 const examSummarySelect = `SELECT e.id,e.title,e.description,e.course_id,c.title,(SELECT count(*)::int FROM lmsapp.questions q WHERE q.organization_id=$1 AND q.exam_id=e.id),e.passing_score_percent,e.max_attempts,e.time_limit_minutes,
- (SELECT count(*)::int FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status<>'cancelled'),
- (SELECT max(a.score_percent) FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status IN('passed','failed')),
- latest.status::text,latest.id,(SELECT a.id FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status='in_progress' ORDER BY a.attempt_number DESC LIMIT 1),
- (SELECT min(a.due_at) FROM assigned a WHERE a.exam_id=e.id OR a.course_id=e.course_id),
- CASE WHEN e.course_id IS NULL THEN true ELSE EXISTS(SELECT 1 FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=e.course_id) AND NOT EXISTS(SELECT 1 FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=e.course_id AND NOT EXISTS(SELECT 1 FROM lmsapp.user_course_progress p WHERE p.organization_id=$1 AND p.user_id=$2 AND p.lesson_block_id=b.id AND p.status='completed')) END,
- EXISTS(SELECT 1 FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status='passed')
- FROM visible_exams e LEFT JOIN lmsapp.courses c ON c.id=e.course_id AND c.organization_id=$1 LEFT JOIN LATERAL(SELECT a.id,a.status FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id ORDER BY a.attempt_number DESC LIMIT 1)latest ON true`
+ (SELECT count(*)::int FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status<>'cancelled' AND (cycle.available_at IS NULL OR a.started_at>=cycle.available_at)),
+ (SELECT max(a.score_percent) FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status IN('passed','failed') AND (cycle.available_at IS NULL OR a.started_at>=cycle.available_at)),
+ latest.status::text,latest.id,(SELECT a.id FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status='in_progress' AND (cycle.available_at IS NULL OR a.started_at>=cycle.available_at) ORDER BY a.attempt_number DESC LIMIT 1),
+ COALESCE(cycle.due_at,(SELECT min(a.due_at) FROM assigned a WHERE a.exam_id=e.id OR a.course_id=e.course_id)),
+ CASE WHEN e.course_id IS NULL THEN true
+ WHEN cycle.course_id IS NOT NULL THEN EXISTS(SELECT 1 FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=e.course_id) AND NOT EXISTS(SELECT 1 FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=e.course_id AND NOT EXISTS(SELECT 1 FROM lmsapp.workforce_step_material_reads done WHERE done.organization_id=$1 AND done.step_id=cycle.id AND done.lesson_block_id=b.id AND done.completed_at>=cycle.available_at))
+ ELSE EXISTS(SELECT 1 FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=e.course_id) AND NOT EXISTS(SELECT 1 FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=e.course_id AND NOT EXISTS(SELECT 1 FROM lmsapp.user_course_progress p WHERE p.organization_id=$1 AND p.user_id=$2 AND p.lesson_block_id=b.id AND p.status='completed')) END,
+ EXISTS(SELECT 1 FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status='passed' AND (cycle.available_at IS NULL OR a.started_at>=cycle.available_at)),cycle.available_at,cycle.enrollment_id,cycle.id
+ FROM visible_exams e LEFT JOIN lmsapp.courses c ON c.id=e.course_id AND c.organization_id=$1 ` + examCycleJoin + ` LEFT JOIN LATERAL(SELECT a.id,a.status FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND (cycle.available_at IS NULL OR a.started_at>=cycle.available_at) ORDER BY a.attempt_number DESC LIMIT 1)latest ON true`
 
 func scanExam(row pool.Row) (ExamSummary, error) {
 	var e ExamSummary
 	var materials, passed bool
-	err := row.Scan(&e.ID, &e.Title, &e.Description, &e.CourseID, &e.CourseTitle, &e.QuestionCount, &e.PassingScorePercent, &e.MaxAttempts, &e.TimeLimitMinutes, &e.AttemptsUsed, &e.BestScore, &e.LatestStatus, &e.LatestAttemptID, &e.ActiveAttemptID, &e.DueAt, &materials, &passed)
+	err := row.Scan(&e.ID, &e.Title, &e.Description, &e.CourseID, &e.CourseTitle, &e.QuestionCount, &e.PassingScorePercent, &e.MaxAttempts, &e.TimeLimitMinutes, &e.AttemptsUsed, &e.BestScore, &e.LatestStatus, &e.LatestAttemptID, &e.ActiveAttemptID, &e.DueAt, &materials, &passed, &e.CycleStartedAt, &e.ProgramEnrollmentID, &e.ProgramStepID)
 	if err != nil {
 		return e, err
 	}

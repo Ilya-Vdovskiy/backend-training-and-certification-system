@@ -1,0 +1,10 @@
+FROM restic/restic:0.20.0 AS restic
+FROM migrate/migrate:v4.19.1 AS migrate
+FROM postgres:18.1-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates openssh-client && rm -rf /var/lib/apt/lists/*
+COPY --from=restic /usr/bin/restic /usr/local/bin/restic
+COPY --from=migrate /usr/local/bin/migrate /usr/local/bin/migrate
+COPY migrations /migrations
+COPY deploy/tools.py /opt/lms/tools.py
+ENV PYTHONDONTWRITEBYTECODE=1 RESTIC_CACHE_DIR=/tmp/restic-cache
+ENTRYPOINT ["python3", "/opt/lms/tools.py"]

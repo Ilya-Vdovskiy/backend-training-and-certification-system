@@ -64,7 +64,11 @@ async function load() {
   }
 }
 onMounted(() => {
-  if (route.query.new === "1") {
+  if (route.query.new === "1" || typeof route.query.course_id === "string") {
+    if (typeof route.query.course_id === "string") {
+      form.course_id = route.query.course_id;
+      form.content_type = "course";
+    }
     open.value = true;
     router.replace("/assignments");
   }
@@ -289,7 +293,7 @@ function changePage(direction: number) {
                 :key="course.id"
                 :value="course.id"
               >
-                {{ course.title }}
+                {{ course.title }} · версия {{ course.version || 1 }}
               </option>
             </select>
           </div>

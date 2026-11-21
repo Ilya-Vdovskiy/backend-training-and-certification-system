@@ -7,11 +7,14 @@ import (
 )
 
 type Principal struct {
-	UserID         uuid.UUID
-	OrganizationID uuid.UUID
-	Role           string
-	SubdivisionIDs []uuid.UUID
-	ActorID        uuid.UUID
+	SessionID          uuid.UUID
+	ActorSessionID     uuid.UUID
+	MustChangePassword bool
+	UserID             uuid.UUID
+	OrganizationID     uuid.UUID
+	Role               string
+	SubdivisionIDs     []uuid.UUID
+	ActorID            uuid.UUID
 }
 
 type principalKey struct{}

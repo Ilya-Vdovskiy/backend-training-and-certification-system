@@ -13,6 +13,9 @@ import (
 )
 
 type CourseSummary struct {
+	FamilyID           uuid.UUID   `json:"family_id"`
+	Version            int         `json:"version"`
+	PublishedAt        *time.Time  `json:"published_at"`
 	ID                 uuid.UUID   `json:"id"`
 	Title              string      `json:"title"`
 	Description        *string     `json:"description"`
@@ -53,7 +56,7 @@ type CourseDetail struct {
 	Modules []Module `json:"modules"`
 }
 
-const courseSummarySelect = `SELECT c.id,c.title,c.description,c.category::text,c.duration,COALESCE(p.progress_percent,0),COALESCE(p.status::text,'not_started'),
+const courseSummarySelect = `SELECT c.id,c.title,c.description,c.category::text,c.duration,c.family_id,c.version,c.published_at,COALESCE(p.progress_percent,0),COALESCE(p.status::text,'not_started'),
  (SELECT min(a.due_at) FROM assigned a LEFT JOIN lmsapp.exams e ON e.id=a.exam_id AND e.organization_id=$1 WHERE a.course_id=c.id OR e.course_id=c.id),p.completed_at,
  (SELECT count(*)::int FROM lmsapp.user_course_progress done JOIN lmsapp.lesson_blocks b ON b.id=done.lesson_block_id AND b.organization_id=$1 JOIN lmsapp.course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE done.organization_id=$1 AND done.user_id=$2 AND done.course_id=c.id AND done.status='completed' AND m.course_id=c.id),
  (SELECT count(*)::int FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=c.id),
@@ -64,7 +67,7 @@ const courseSummarySelect = `SELECT c.id,c.title,c.description,c.category::text,
 
 func scanCourse(row pool.Row) (CourseSummary, error) {
 	var c CourseSummary
-	err := row.Scan(&c.ID, &c.Title, &c.Description, &c.Category, &c.Duration, &c.ProgressPercent, &c.ProgressStatus, &c.DueAt, &c.CompletedAt, &c.CompletedBlocks, &c.TotalBlocks, &c.NextBlockID, &c.LinkedExamIDs, &c.CompletedExams)
+	err := row.Scan(&c.ID, &c.Title, &c.Description, &c.Category, &c.Duration, &c.FamilyID, &c.Version, &c.PublishedAt, &c.ProgressPercent, &c.ProgressStatus, &c.DueAt, &c.CompletedAt, &c.CompletedBlocks, &c.TotalBlocks, &c.NextBlockID, &c.LinkedExamIDs, &c.CompletedExams)
 	c.TotalExams = len(c.LinkedExamIDs)
 	c.MaterialsCompleted = c.TotalBlocks > 0 && c.CompletedBlocks == c.TotalBlocks
 	return c, err

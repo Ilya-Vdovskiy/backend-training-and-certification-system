@@ -34,6 +34,9 @@ onMounted(load);
         >← Все результаты</RouterLink
       >
       <h1 style="margin-top: 12px">{{ attempt.title || "Результат теста" }}</h1>
+      <p v-if="attempt.course_version" class="muted">
+        {{ attempt.course_title }} · версия {{ attempt.course_version }}
+      </p>
     </div>
     <button class="button" type="button" :disabled="loading" @click="load">
       Обновить

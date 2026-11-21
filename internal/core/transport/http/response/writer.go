@@ -22,8 +22,18 @@ func NewResponseWriter(w http.ResponseWriter) *ResponseWriter {
 }
 
 func (rw *ResponseWriter) WriteHeader(statusCode int) {
-	rw.ResponseWriter.WriteHeader(statusCode)
+	if rw.statusCode != StatusCodeUnitialized {
+		return
+	}
 	rw.statusCode = statusCode
+	rw.ResponseWriter.WriteHeader(statusCode)
+}
+
+func (rw *ResponseWriter) Write(data []byte) (int, error) {
+	if rw.statusCode == StatusCodeUnitialized {
+		rw.WriteHeader(http.StatusOK)
+	}
+	return rw.ResponseWriter.Write(data)
 }
 
 func (rw *ResponseWriter) GetStatusCode() int {

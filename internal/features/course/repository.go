@@ -14,7 +14,7 @@ import (
 func (h *Handler) load(ctx context.Context, p coreauth.Principal, id uuid.UUID) (Course, error) {
 	org := p.OrganizationID
 	var c Course
-	err := h.db.QueryRow(ctx, `SELECT id,title,description,category::text,status::text,duration,created_at,updated_at FROM lmsapp.courses WHERE organization_id=$1 AND id=$2`, org, id).Scan(&c.ID, &c.Title, &c.Description, &c.Category, &c.Status, &c.Duration, &c.CreatedAt, &c.UpdatedAt)
+	err := h.db.QueryRow(ctx, `SELECT id,title,description,category::text,status::text,duration,created_at,updated_at,family_id,version,previous_version_id,published_at,published_by,version_notes,(SELECT u.last_name||' '||u.first_name FROM lmsapp.users u WHERE u.organization_id=c.organization_id AND u.id=c.published_by) FROM lmsapp.courses c WHERE c.organization_id=$1 AND c.id=$2`, org, id).Scan(&c.ID, &c.Title, &c.Description, &c.Category, &c.Status, &c.Duration, &c.CreatedAt, &c.UpdatedAt, &c.FamilyID, &c.Version, &c.PreviousVersionID, &c.PublishedAt, &c.PublishedBy, &c.VersionNotes, &c.PublishedByName)
 	if err != nil {
 		return c, err
 	}
@@ -70,7 +70,7 @@ func (h *Handler) load(ctx context.Context, p coreauth.Principal, id uuid.UUID) 
 
 func (h *Handler) listRows(ctx context.Context, p coreauth.Principal, limit, offset int, status string) ([]Course, error) {
 	org := p.OrganizationID
-	rows, err := h.db.Query(ctx, `SELECT c.id,c.title,c.description,c.category::text,c.status::text,c.duration,c.created_at,c.updated_at,ARRAY(SELECT s.subdivision_id FROM lmsapp.course_subdivisions s WHERE s.organization_id=c.organization_id AND s.course_id=c.id ORDER BY s.subdivision_id) FROM lmsapp.courses c WHERE c.organization_id=$1 AND ($6='all' OR $6='active' AND c.status<>'archived' OR c.status::text=$6)`+resourcescope.ReadFilter("course_subdivisions", "course_id", "c", 4, 5)+` ORDER BY c.created_at DESC,c.id DESC LIMIT $2 OFFSET $3`, org, limit, offset, p.Role == "admin", p.ScopeIDs(), status)
+	rows, err := h.db.Query(ctx, `SELECT c.id,c.title,c.description,c.category::text,c.status::text,c.duration,c.created_at,c.updated_at,c.family_id,c.version,c.previous_version_id,c.published_at,c.published_by,c.version_notes,(SELECT u.last_name||' '||u.first_name FROM lmsapp.users u WHERE u.organization_id=c.organization_id AND u.id=c.published_by),ARRAY(SELECT s.subdivision_id FROM lmsapp.course_subdivisions s WHERE s.organization_id=c.organization_id AND s.course_id=c.id ORDER BY s.subdivision_id) FROM lmsapp.courses c WHERE c.organization_id=$1 AND ($6='all' OR $6='active' AND c.status<>'archived' OR c.status::text=$6)`+resourcescope.ReadFilter("course_subdivisions", "course_id", "c", 4, 5)+` ORDER BY c.created_at DESC,c.id DESC LIMIT $2 OFFSET $3`, org, limit, offset, p.Role == "admin", p.ScopeIDs(), status)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +78,7 @@ func (h *Handler) listRows(ctx context.Context, p coreauth.Principal, limit, off
 	items := []Course{}
 	for rows.Next() {
 		var c Course
-		if err := rows.Scan(&c.ID, &c.Title, &c.Description, &c.Category, &c.Status, &c.Duration, &c.CreatedAt, &c.UpdatedAt, &c.SubdivisionIDs); err != nil {
+		if err := rows.Scan(&c.ID, &c.Title, &c.Description, &c.Category, &c.Status, &c.Duration, &c.CreatedAt, &c.UpdatedAt, &c.FamilyID, &c.Version, &c.PreviousVersionID, &c.PublishedAt, &c.PublishedBy, &c.VersionNotes, &c.PublishedByName, &c.SubdivisionIDs); err != nil {
 			return nil, err
 		}
 		items = append(items, c)
@@ -101,7 +101,7 @@ func (h *Handler) save(ctx context.Context, p coreauth.Principal, id uuid.UUID, 
 		if err = resourcescope.Validate(ctx, tx, p, input.SubdivisionIDs); err != nil {
 			return Course{}, err
 		}
-		err = tx.QueryRow(ctx, `INSERT INTO lmsapp.courses(organization_id,title,description,category,duration) VALUES($1,$2,$3,$4,$5) RETURNING id`, org, input.Title, input.Description, input.Category, input.Duration).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO lmsapp.courses(organization_id,title,description,category,duration,version_notes) VALUES($1,$2,$3,$4,$5,COALESCE($6,'')) RETURNING id`, org, input.Title, input.Description, input.Category, input.Duration, input.VersionNotes).Scan(&id)
 	} else {
 		var status string
 		err = tx.QueryRow(ctx, `SELECT status::text FROM lmsapp.courses WHERE organization_id=$1 AND id=$2 FOR UPDATE`, org, id).Scan(&status)
@@ -120,8 +120,15 @@ func (h *Handler) save(ctx context.Context, p coreauth.Principal, id uuid.UUID, 
 		if err = resourcescope.Validate(ctx, tx, p, input.SubdivisionIDs); err != nil {
 			return Course{}, err
 		}
-		if status == "archived" {
-			return Course{}, fmt.Errorf("archived course cannot be edited: %w", errConflict)
+		if status != "draft" {
+			return Course{}, fmt.Errorf("published and archived courses are immutable; create a revision: %w", errConflict)
+		}
+		var published bool
+		if err = tx.QueryRow(ctx, `SELECT published_at IS NOT NULL FROM lmsapp.courses WHERE organization_id=$1 AND id=$2`, org, id).Scan(&published); err != nil {
+			return Course{}, err
+		}
+		if published {
+			return Course{}, fmt.Errorf("published course is immutable; create a revision: %w", errConflict)
 		}
 		if status != "archived" {
 			var referenced bool
@@ -133,7 +140,7 @@ func (h *Handler) save(ctx context.Context, p coreauth.Principal, id uuid.UUID, 
 				return Course{}, fmt.Errorf("course has assignments or learning history: %w", errConflict)
 			}
 		}
-		_, err = tx.Exec(ctx, `UPDATE lmsapp.courses SET title=$3,description=$4,category=$5,duration=$6 WHERE organization_id=$1 AND id=$2`, org, id, input.Title, input.Description, input.Category, input.Duration)
+		_, err = tx.Exec(ctx, `UPDATE lmsapp.courses SET title=$3,description=$4,category=$5,duration=$6,version_notes=COALESCE($7,version_notes) WHERE organization_id=$1 AND id=$2`, org, id, input.Title, input.Description, input.Category, input.Duration, input.VersionNotes)
 		if err == nil {
 			_, err = tx.Exec(ctx, `DELETE FROM lmsapp.course_modules WHERE organization_id=$1 AND course_id=$2`, org, id)
 		}
@@ -179,7 +186,7 @@ func (h *Handler) save(ctx context.Context, p coreauth.Principal, id uuid.UUID, 
 	return h.load(ctx, p, id)
 }
 
-func (h *Handler) changeStatus(ctx context.Context, p coreauth.Principal, id uuid.UUID, status string) (Course, error) {
+func (h *Handler) changeStatus(ctx context.Context, p coreauth.Principal, id uuid.UUID, status string, notes ...string) (Course, error) {
 	org := p.OrganizationID
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
@@ -228,11 +235,15 @@ func (h *Handler) changeStatus(ctx context.Context, p coreauth.Principal, id uui
 			return Course{}, fmt.Errorf("course has active learning assignments: %w", errConflict)
 		}
 	}
+	var publicationNotes any
+	if len(notes) > 0 {
+		publicationNotes = notes[0]
+	}
 	var archivedAt any
 	if status == "archived" {
 		archivedAt = time.Now().UTC()
 	}
-	_, err = tx.Exec(ctx, `UPDATE lmsapp.courses SET status=$3,archived_at=$4 WHERE organization_id=$1 AND id=$2`, org, id, status, archivedAt)
+	_, err = tx.Exec(ctx, `UPDATE lmsapp.courses SET status=CASE WHEN $3='draft' AND published_at IS NOT NULL THEN 'published'::lmsapp.course_status ELSE $3::lmsapp.course_status END,archived_at=$4,published_at=CASE WHEN $3='published' THEN COALESCE(published_at,NOW()) ELSE published_at END,published_by=CASE WHEN $3='published' THEN COALESCE(published_by,$5) ELSE published_by END,version_notes=COALESCE($6::text,version_notes) WHERE organization_id=$1 AND id=$2`, org, id, status, archivedAt, p.UserID, publicationNotes)
 	if err != nil {
 		return Course{}, err
 	}
@@ -279,7 +290,7 @@ func (h *Handler) deleteRow(ctx context.Context, p coreauth.Principal, id uuid.U
 		return err
 	}
 	var used bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.course_assignments WHERE organization_id=$1 AND (course_id=$2 OR exam_id IN(SELECT id FROM lmsapp.exams WHERE organization_id=$1 AND course_id=$2))) OR EXISTS(SELECT 1 FROM lmsapp.user_course_progress WHERE organization_id=$1 AND course_id=$2) OR EXISTS(SELECT 1 FROM lmsapp.exam_attempts WHERE organization_id=$1 AND (course_id=$2 OR exam_id IN(SELECT id FROM lmsapp.exams WHERE organization_id=$1 AND course_id=$2))) OR EXISTS(SELECT 1 FROM lmsapp.activity_events WHERE organization_id=$1 AND (course_id=$2 OR exam_id IN(SELECT id FROM lmsapp.exams WHERE organization_id=$1 AND course_id=$2)))`, p.OrganizationID, id).Scan(&used); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.courses WHERE organization_id=$1 AND id=$2 AND published_at IS NOT NULL) OR EXISTS(SELECT 1 FROM lmsapp.course_assignments WHERE organization_id=$1 AND (course_id=$2 OR exam_id IN(SELECT id FROM lmsapp.exams WHERE organization_id=$1 AND course_id=$2))) OR EXISTS(SELECT 1 FROM lmsapp.user_course_progress WHERE organization_id=$1 AND course_id=$2) OR EXISTS(SELECT 1 FROM lmsapp.exam_attempts WHERE organization_id=$1 AND (course_id=$2 OR exam_id IN(SELECT id FROM lmsapp.exams WHERE organization_id=$1 AND course_id=$2))) OR EXISTS(SELECT 1 FROM lmsapp.activity_events WHERE organization_id=$1 AND (course_id=$2 OR exam_id IN(SELECT id FROM lmsapp.exams WHERE organization_id=$1 AND course_id=$2)))`, p.OrganizationID, id).Scan(&used); err != nil {
 		return err
 	}
 	if used {

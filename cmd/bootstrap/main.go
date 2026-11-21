@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/runtimeconfig"
 	core_pgx_pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool/pgx"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -28,6 +29,10 @@ type bootstrapInput struct {
 }
 
 func envInput() (bootstrapInput, error) {
+	password, err := runtimeconfig.Secret("BOOTSTRAP_ADMIN_PASSWORD")
+	if err != nil {
+		return bootstrapInput{}, err
+	}
 	in := bootstrapInput{
 		organizationName:  strings.TrimSpace(os.Getenv("BOOTSTRAP_ORGANIZATION_NAME")),
 		organizationEmail: strings.ToLower(strings.TrimSpace(os.Getenv("BOOTSTRAP_ORGANIZATION_EMAIL"))),
@@ -36,7 +41,7 @@ func envInput() (bootstrapInput, error) {
 		street:            strings.TrimSpace(os.Getenv("BOOTSTRAP_STREET")),
 		houseNumber:       strings.TrimSpace(os.Getenv("BOOTSTRAP_HOUSE_NUMBER")),
 		adminEmail:        strings.ToLower(strings.TrimSpace(os.Getenv("BOOTSTRAP_ADMIN_EMAIL"))),
-		adminPassword:     os.Getenv("BOOTSTRAP_ADMIN_PASSWORD"),
+		adminPassword:     password,
 		adminFirstName:    strings.TrimSpace(os.Getenv("BOOTSTRAP_ADMIN_FIRST_NAME")),
 		adminLastName:     strings.TrimSpace(os.Getenv("BOOTSTRAP_ADMIN_LAST_NAME")),
 	}

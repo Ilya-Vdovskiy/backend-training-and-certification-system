@@ -20,7 +20,26 @@ const loading = ref(true),
 const previewOpen = ref(false);
 const originalScope = ref<string[]>([]);
 const editable = computed(() => !id || canEditResource(originalScope.value));
-const readOnly = computed(() => !editable.value || status.value === "archived");
+const readOnly = computed(() => !editable.value || status.value !== "draft");
+const courseVersion = ref<Row>({}),
+  versions = ref<Row[]>([]),
+  versionNotes = ref("");
+async function cloneCourse(independent: boolean) {
+  if (saving.value) return;
+  saving.value = true;
+  error.value = "";
+  try {
+    const result = await request<Row>(
+      `/admin/courses/${id}/${independent ? "copy" : "revision"}`,
+      { method: "POST", body: { notes: versionNotes.value } },
+    );
+    await router.push(`/courses/${result.id}`);
+  } catch (cause) {
+    error.value = (cause as Error).message;
+  } finally {
+    saving.value = false;
+  }
+}
 type Module = { title: string; description: string; blocks: ContentBlock[] };
 const form = reactive<{
   title: string;
@@ -68,6 +87,11 @@ async function load() {
         blocks: (module.blocks || []).map(newContentBlock),
       }));
       status.value = course.status;
+      courseVersion.value = course;
+      versionNotes.value = course.version_notes || "";
+      versions.value = (
+        await request<{ items: Row[] }>(`/admin/courses/${id}/versions`)
+      ).items;
     }
   } catch (cause) {
     error.value = (cause as Error).message;
@@ -77,7 +101,7 @@ async function load() {
 }
 onMounted(load);
 async function save() {
-  if (!editable.value || saving.value || loading.value || uploads.value)
+  if (readOnly.value || saving.value || loading.value || uploads.value)
     return false;
   error.value = "";
   success.value = "";
@@ -97,6 +121,7 @@ async function save() {
       method: id ? "PUT" : "POST",
       body: {
         title: form.title.trim(),
+        version_notes: versionNotes.value,
         description: form.description.trim() || null,
         category: form.category,
         duration: form.duration ? Number(form.duration) : null,
@@ -151,9 +176,7 @@ async function changeState(verb: "archive" | "restore" | "delete") {
     else {
       await load();
       success.value =
-        verb === "archive"
-          ? "Курс перемещён в архив."
-          : "Курс восстановлен как черновик.";
+        verb === "archive" ? "Курс перемещён в архив." : "Курс восстановлен.";
     }
   } catch (cause) {
     error.value =
@@ -171,7 +194,11 @@ async function publish() {
   error.value = "";
   saving.value = true;
   try {
-    await request(`/admin/courses/${id}/publish`, { method: "POST" });
+    await request(`/admin/courses/${id}/publish`, {
+      method: "POST",
+      body: { notes: versionNotes.value },
+    });
+    await load();
     status.value = "published";
     success.value = "Курс опубликован.";
   } catch (cause) {
@@ -219,6 +246,19 @@ async function publish() {
         Предпросмотр</button
       ><ActionMenu v-if="editable && id" label="Действия курса"
         ><button
+          v-if="status !== 'draft'"
+          type="button"
+          :disabled="saving"
+          @click="cloneCourse(false)"
+        >
+          Создать новую версию</button
+        ><button type="button" :disabled="saving" @click="cloneCourse(true)">
+          Копировать как новый курс</button
+        ><RouterLink
+          v-if="status === 'published'"
+          :to="`/assignments?new=1&course_id=${id}&content_type=course`"
+          >Назначить эту версию</RouterLink
+        ><button
           v-if="status === 'draft'"
           type="button"
           :disabled="saving || loading || !!uploads"
@@ -249,9 +289,9 @@ async function publish() {
         </button></ActionMenu
       >
       <button
-        v-if="editable"
+        v-if="editable && status === 'draft'"
         class="button primary"
-        :disabled="saving || loading || !!uploads || status === 'archived'"
+        :disabled="saving || loading || !!uploads"
         @click="save"
       >
         {{ saving ? "Сохраняем…" : "Сохранить" }}
@@ -262,6 +302,47 @@ async function publish() {
   <div v-if="success" class="notice-box success-box" role="status">
     {{ success }}
   </div>
+  <section v-if="id && !loading" class="panel" style="margin-bottom: 20px">
+    <h2>Версия {{ courseVersion.version || 1 }}</h2>
+    <p class="muted">
+      {{
+        courseVersion.published_at
+          ? `Опубликована ${new Date(courseVersion.published_at).toLocaleString("ru-RU")}`
+          : "Черновик новой версии"
+      }}. Назначения и результаты других версий сохраняются.
+    </p>
+    <p v-if="courseVersion.published_by_name" class="small muted">
+      Автор публикации: {{ courseVersion.published_by_name }}
+    </p>
+    <div v-if="!readOnly" class="field">
+      <label for="course-version-notes">Что изменилось в версии</label
+      ><textarea
+        id="course-version-notes"
+        v-model="versionNotes"
+        class="input"
+        maxlength="4000"
+        rows="2"
+      />
+    </div>
+    <p v-else-if="courseVersion.version_notes">
+      {{ courseVersion.version_notes }}
+    </p>
+    <details>
+      <summary>История версий · {{ versions.length }}</summary>
+      <div v-for="version in versions" :key="version.id" class="toolbar">
+        <RouterLink :to="`/courses/${version.id}`" class="link"
+          >Версия {{ version.version }} · {{ version.title }}</RouterLink
+        ><span class="muted small">{{
+          version.status === "published"
+            ? "Опубликована"
+            : version.status === "archived"
+              ? "Архив"
+              : "Черновик"
+        }}</span
+        ><span class="muted small">{{ version.version_notes }}</span>
+      </div>
+    </details>
+  </section>
   <div v-if="loading" class="loading">Загружаем курс…</div>
   <form v-else id="course-form" @submit.prevent="save">
     <div v-if="!editable" class="notice-box" role="status">

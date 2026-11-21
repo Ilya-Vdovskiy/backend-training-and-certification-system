@@ -49,8 +49,12 @@ func (h *Handler) reconcileAttempt(ctx context.Context, p coreauth.Principal, id
 	}
 	if err = checkExam(ctx, tx, p, a.ExamID); errors.Is(err, pool.ErrNoRows) {
 		_, err = cancelAttempt(ctx, tx, p, a)
-	} else if err == nil && isExpired(a, time.Now()) {
-		_, err = finalizeAttempt(ctx, tx, p, a, true)
+	} else if err == nil {
+		var superseded bool
+		a, superseded, err = h.cancelSupersededAttempt(ctx, tx, p, a)
+		if err == nil && !superseded && isExpired(a, time.Now()) {
+			_, err = finalizeAttempt(ctx, tx, p, a, true)
+		}
 	}
 	if err != nil {
 		return err

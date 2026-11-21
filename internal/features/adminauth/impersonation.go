@@ -29,8 +29,8 @@ func (h *Handler) Impersonate(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	var target uuid.UUID
 	var hash string
-	var revised time.Time
-	err = h.pool.QueryRow(ctx, `SELECT u.id,a.password_hash,u.updated_at FROM lmsapp.users u JOIN lmsapp.auth_details a ON a.user_id=u.id JOIN lmsapp.organizations o ON o.id=u.organization_id WHERE u.organization_id=$1 AND u.role='owner' AND u.status='active' AND u.archived_at IS NULL AND o.is_active AND o.archived_at IS NULL`, org).Scan(&target, &hash, &revised)
+	var revised int64
+	err = h.pool.QueryRow(ctx, `SELECT u.id,a.password_hash,u.security_revision FROM lmsapp.users u JOIN lmsapp.auth_details a ON a.user_id=u.id JOIN lmsapp.organizations o ON o.id=u.organization_id WHERE u.organization_id=$1 AND u.role='owner' AND u.status='active' AND u.archived_at IS NULL AND o.is_active AND o.archived_at IS NULL`, org).Scan(&target, &hash, &revised)
 	if errors.Is(err, pool.ErrNoRows) {
 		adminapi.Error(w, 404, "active organization owner not found")
 		return
@@ -40,8 +40,8 @@ func (h *Handler) Impersonate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var actorHash string
-	var actorRevision time.Time
-	if err = h.pool.QueryRow(ctx, `SELECT a.password_hash,u.updated_at FROM lmsapp.users u JOIN lmsapp.auth_details a ON a.user_id=u.id WHERE u.id=$1 AND u.role='super_admin' AND u.status='active' AND u.archived_at IS NULL`, p.UserID).Scan(&actorHash, &actorRevision); err != nil {
+	var actorRevision int64
+	if err = h.pool.QueryRow(ctx, `SELECT a.password_hash,u.security_revision FROM lmsapp.users u JOIN lmsapp.auth_details a ON a.user_id=u.id WHERE u.id=$1 AND u.role='super_admin' AND u.status='active' AND u.archived_at IS NULL`, p.UserID).Scan(&actorHash, &actorRevision); err != nil {
 		adminapi.Error(w, 401, "unauthorized")
 		return
 	}
@@ -49,7 +49,7 @@ func (h *Handler) Impersonate(w http.ResponseWriter, r *http.Request) {
 	if h.ttl < ttl {
 		ttl = h.ttl
 	}
-	token, err := h.sign(claims{Subject: target, Expires: time.Now().Add(ttl).Unix(), Role: "owner", Revision: revised.UnixNano(), PasswordDigest: passwordDigest(hash), Actor: p.UserID, ActorRevision: actorRevision.UnixNano(), ActorPasswordDigest: passwordDigest(actorHash)})
+	token, err := h.issueSession(ctx, r, claims{Subject: target, Expires: time.Now().Add(ttl).Unix(), Role: "owner", Revision: revised, PasswordDigest: passwordDigest(hash), Actor: p.UserID, ActorSession: p.SessionID, ActorRevision: actorRevision, ActorPasswordDigest: passwordDigest(actorHash)})
 	if err != nil {
 		adminapi.Error(w, 503, "service unavailable")
 		return
@@ -87,7 +87,23 @@ func (h *Handler) ReturnToPlatform(w http.ResponseWriter, r *http.Request) {
 		adminapi.Error(w, http.StatusUnauthorized, "original session expired")
 		return
 	}
-	h.setCookie(w, SessionCookie, original.Value, h.ttl)
+	if current, ok := h.CookieToken(r); ok && current != original.Value {
+		ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
+		defer cancel()
+		if h.revokeToken(ctx, current) != nil {
+			adminapi.Error(w, 503, "could not finish delegated session")
+			return
+		}
+	}
+	// Keep the original server expiry; restoring a cookie never renews the session.
+	var expires time.Time
+	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
+	defer cancel()
+	if h.pool.QueryRow(ctx, `SELECT expires_at FROM lmsapp.user_sessions WHERE id=$1 AND revoked_at IS NULL`, operator.SessionID).Scan(&expires) != nil {
+		adminapi.Error(w, 401, "original session expired")
+		return
+	}
+	h.setCookie(w, SessionCookie, original.Value, time.Until(expires))
 	h.clearCookie(w, PlatformCookie)
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -1,0 +1,14 @@
+DROP TABLE IF EXISTS lmsapp.workforce_notifications;
+DROP TABLE IF EXISTS lmsapp.practice_assignments;
+DROP FUNCTION IF EXISTS lmsapp.protect_practical_evidence();
+DROP TABLE IF EXISTS lmsapp.competencies;
+DROP TABLE IF EXISTS lmsapp.practice_templates;
+DROP TABLE IF EXISTS lmsapp.workforce_step_material_reads;
+DROP TABLE IF EXISTS lmsapp.workforce_enrollment_steps;
+DROP TABLE IF EXISTS lmsapp.workforce_enrollments;
+DROP TABLE IF EXISTS lmsapp.program_steps;
+DROP TABLE IF EXISTS lmsapp.program_positions;
+DROP TABLE IF EXISTS lmsapp.learning_programs;
+DROP TABLE IF EXISTS lmsapp.position_memberships;
+DROP TABLE IF EXISTS lmsapp.job_positions;
+DROP INDEX IF EXISTS lmsapp.workforce_assignment_org_key;

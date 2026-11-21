@@ -25,8 +25,9 @@ const accessCTE = `WITH me AS (
  AND (e.course_id IN(SELECT id FROM visible_courses) OR e.course_id IS NULL AND EXISTS(SELECT 1 FROM assigned a WHERE a.exam_id=e.id))
  AND (NOT EXISTS(SELECT 1 FROM lmsapp.exam_subdivisions es WHERE es.organization_id=$1 AND es.exam_id=e.id) OR EXISTS(SELECT 1 FROM lmsapp.exam_subdivisions es WHERE es.organization_id=$1 AND es.exam_id=e.id AND es.subdivision_id=me.subdivision_id))
 ), visible_collections AS (
- SELECT l.* FROM lmsapp.layouts l CROSS JOIN me WHERE l.organization_id=$1 AND l.is_active AND l.archived_at IS NULL
- AND (NOT EXISTS(SELECT 1 FROM lmsapp.layout_subdivisions ls WHERE ls.organization_id=$1 AND ls.layout_id=l.id) OR EXISTS(SELECT 1 FROM lmsapp.layout_subdivisions ls WHERE ls.organization_id=$1 AND ls.layout_id=l.id AND ls.subdivision_id=me.subdivision_id))
+ SELECT l.* FROM lmsapp.layouts l CROSS JOIN me JOIN lmsapp.collection_versions cv ON cv.organization_id=$1
+ WHERE l.organization_id=$1 AND l.is_active AND l.archived_at IS NULL AND cv.collection_id=l.id AND cv.version=l.published_version
+ AND (jsonb_array_length(cv.snapshot->'subdivision_ids')=0 OR cv.snapshot->'subdivision_ids' @> to_jsonb(ARRAY[me.subdivision_id]::uuid[]))
 )`
 
 func checkCourse(ctx context.Context, q queryer, p coreauth.Principal, id uuid.UUID) error {

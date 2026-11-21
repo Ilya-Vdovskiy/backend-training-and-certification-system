@@ -116,13 +116,7 @@ func (h *Handler) save(ctx context.Context, p coreauth.Principal, id uuid.UUID, 
 		}
 		input.SubdivisionIDs = courseIDs
 		if courseStatus == "published" {
-			var used bool
-			if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.course_assignments WHERE organization_id=$1 AND course_id=$2) OR EXISTS(SELECT 1 FROM lmsapp.user_course_progress WHERE organization_id=$1 AND course_id=$2)`, org, input.CourseID).Scan(&used); err != nil {
-				return Exam{}, err
-			}
-			if used {
-				return Exam{}, fmt.Errorf("published course is assigned: %w", errConflict)
-			}
+			return Exam{}, fmt.Errorf("published course tests are immutable; create a course revision: %w", errConflict)
 		}
 	}
 	if create && input.CourseID == nil && input.SubdivisionIDs == nil {
@@ -247,8 +241,8 @@ func (h *Handler) changeActive(ctx context.Context, p coreauth.Principal, id uui
 		if err = tx.QueryRow(ctx, `SELECT status::text FROM lmsapp.courses WHERE organization_id=$1 AND id=$2 FOR UPDATE`, org, courseID).Scan(&status); err != nil {
 			return Exam{}, err
 		}
-		if active && status == "archived" {
-			return Exam{}, fmt.Errorf("course is archived: %w", errConflict)
+		if status != "draft" {
+			return Exam{}, fmt.Errorf("published course tests are immutable; create a course revision: %w", errConflict)
 		}
 	}
 	if !active {

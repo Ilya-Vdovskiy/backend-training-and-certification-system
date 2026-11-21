@@ -1,0 +1,232 @@
+x-security: &security
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: '5'}
+x-tools: &tools
+  <<: *security
+  cap_add: [DAC_READ_SEARCH, DAC_OVERRIDE, CHOWN, FOWNER]
+  image: ${TOOLS_IMAGE:-lms-tools}:${RELEASE_TAG:?Set an immutable RELEASE_TAG}
+  build: {context: .., dockerfile: deploy/Dockerfile.tools}
+  networks: [backend, egress]
+  environment: &tools-env
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: '5432'
+    POSTGRES_DB: ${POSTGRES_DB:-lms}
+    POSTGRES_ADMIN_USER: ${POSTGRES_ADMIN_USER:-lms_admin}
+    POSTGRES_ADMIN_PASSWORD_FILE: /run/secrets/postgres_admin_password
+    POSTGRES_RUNTIME_PASSWORD_FILE: /run/secrets/postgres_runtime_password
+    POSTGRES_BACKUP_PASSWORD_FILE: /run/secrets/postgres_backup_password
+    OPERATIONS_TOKEN_FILE: /run/secrets/operations_token
+    OPERATIONS_URL: http://api:8080/api/v1/internal/maintenance
+    OPERATIONS_STATUS_PATH: /status/backup-status.json
+    MEDIA_STORAGE_PATH: /media
+    RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-/repository}
+    RESTIC_PASSWORD_FILE: /run/secrets/restic_password
+    BACKUP_HOST: ${BACKUP_HOST:-lms-vps}
+    BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-7}
+    BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-4}
+    BACKUP_KEEP_MONTHLY: ${BACKUP_KEEP_MONTHLY:-6}
+  secrets: [postgres_admin_password, postgres_runtime_password, postgres_backup_password, operations_token, restic_password]
+  volumes: [media:/media:ro, operations:/status, staging:/staging, restic_repository:/repository, recovered_media:/recovered-media]
+  tmpfs: [/tmp:mode=0700]
+services:
+  permissions:
+    <<: *security
+    image: ${TOOLS_IMAGE:-lms-tools}:${RELEASE_TAG:?Set an immutable RELEASE_TAG}
+    build: {context: .., dockerfile: deploy/Dockerfile.tools}
+    command: [permissions]
+    user: '0:0'
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    network_mode: none
+    volumes: [postgres_data:/var/lib/postgresql, media:/media, operations:/status, staging:/staging, restic_repository:/repository, recovered_media:/recovered-media, caddy_data:/data, caddy_config:/config, prometheus_data:/prometheus, alertmanager_data:/alertmanager]
+    restart: 'no'
+  postgres:
+    <<: *security
+    image: postgres:18.1-bookworm
+    user: '999:999'
+    restart: unless-stopped
+    depends_on: {permissions: {condition: service_completed_successfully}}
+    networks: [backend]
+    environment:
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-lms_admin}
+      POSTGRES_DB: ${POSTGRES_DB:-lms}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets: [postgres_admin_password]
+    volumes: [postgres_data:/var/lib/postgresql]
+    tmpfs: [/tmp:uid=999,gid=999,mode=0700, /var/run/postgresql:uid=999,gid=999,mode=0700]
+    shm_size: 256mb
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+  migrate:
+    <<: *tools
+    command: [migrate]
+    depends_on: {postgres: {condition: service_healthy}}
+    restart: 'no'
+  api:
+    <<: *security
+    image: ${API_IMAGE:-lms-api}:${RELEASE_TAG:?Set an immutable RELEASE_TAG}
+    build: {context: .., dockerfile: Dockerfile, args: {VERSION: '${RELEASE_TAG}'}}
+    user: '10001:10001'
+    restart: unless-stopped
+    depends_on: {migrate: {condition: service_completed_successfully}}
+    networks: [backend, frontend]
+    environment: &api-env
+      SERVER_ADDR: 0.0.0.0:8080
+      SERVER_DURATION: 30s
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: '5432'
+      POSTGRES_DB: ${POSTGRES_DB:-lms}
+      POSTGRES_USER: lms_runtime
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_runtime_password
+      POSTGRES_SSLMODE: disable
+      POSTGRES_TIMEOUT: 5s
+      POSTGRES_MAX_CONNS: ${POSTGRES_MAX_CONNS:-20}
+      POSTGRES_MIN_CONNS: ${POSTGRES_MIN_CONNS:-2}
+      AUTH_TOKEN_KEY_FILE: /run/secrets/auth_token_key
+      AUTH_COOKIE_SECURE: 'true'
+      AUTH_TOKEN_TTL: 8h
+      AUTH_TRUSTED_PROXY_CIDRS: 172.29.10.10/32
+      CORS_ORIGINS: https://${LMS_DOMAIN:?Set LMS_DOMAIN}
+      LOGGER_LEVEL: INFO
+      LOGGER_OUTPUT: stdout
+      LOGGER_FORMAT: json
+      MEDIA_STORAGE_PATH: /var/lib/lms/media
+      METRICS_TOKEN_FILE: /run/secrets/metrics_token
+      OPERATIONS_TOKEN_FILE: /run/secrets/operations_token
+      OPERATIONS_STATUS_PATH: /var/lib/lms/backup-status.json
+    secrets: [postgres_runtime_password, auth_token_key, metrics_token, operations_token]
+    volumes: [media:/var/lib/lms/media, operations:/var/lib/lms:ro]
+    tmpfs: [/tmp:uid=10001,gid=10001,mode=0700]
+    stop_grace_period: 45s
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://127.0.0.1:8080/api/v1/readyz]
+      interval: 15s
+      timeout: 4s
+      start_period: 15s
+      retries: 5
+  web:
+    <<: *security
+    image: ${WEB_IMAGE:-lms-web}:${RELEASE_TAG:?Set an immutable RELEASE_TAG}
+    build: {context: ../web, dockerfile: Dockerfile}
+    restart: unless-stopped
+    user: '101:101'
+    entrypoint: [nginx, -g, 'daemon off;']
+    command: []
+    networks: [frontend]
+    volumes: [./nginx.conf:/etc/nginx/conf.d/default.conf:ro]
+    tmpfs: [/var/cache/nginx:uid=101,gid=101,mode=0700, /var/run:uid=101,gid=101,mode=0700, /tmp:uid=101,gid=101,mode=0700]
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:8080/]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+  caddy:
+    <<: *security
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    user: '10001:10001'
+    cap_add: [NET_BIND_SERVICE]
+    networks:
+      frontend: {ipv4_address: 172.29.10.10}
+      egress: {}
+    depends_on: {api: {condition: service_healthy}, web: {condition: service_healthy}}
+    environment: {LMS_DOMAIN: '${LMS_DOMAIN:?Set LMS_DOMAIN}', XDG_DATA_HOME: /data, XDG_CONFIG_HOME: /config}
+    ports: ['80:80', '443:443', '443:443/udp']
+    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro, caddy_data:/data, caddy_config:/config]
+    tmpfs: [/tmp:uid=10001,gid=10001,mode=0700]
+    healthcheck:
+      test: [CMD, caddy, validate, --config, /etc/caddy/Caddyfile]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  tools:
+    <<: *tools
+    profiles: [tools]
+    depends_on: {postgres: {condition: service_healthy}}
+  backup:
+    <<: *tools
+    profiles: [tools]
+    command: [backup]
+    cap_add: [DAC_READ_SEARCH]
+    secrets: [postgres_backup_password, operations_token, restic_password]
+    volumes: [media:/media:ro, operations:/status, staging:/staging, restic_repository:/repository]
+    depends_on: {postgres: {condition: service_healthy}}
+  bootstrap:
+    <<: *security
+    image: ${API_IMAGE:-lms-api}:${RELEASE_TAG:?Set an immutable RELEASE_TAG}
+    profiles: [tools]
+    user: '10001:10001'
+    networks: [backend]
+    environment:
+      <<: *api-env
+      BOOTSTRAP_ORGANIZATION_NAME: ${BOOTSTRAP_ORGANIZATION_NAME:-}
+      BOOTSTRAP_ORGANIZATION_EMAIL: ${BOOTSTRAP_ORGANIZATION_EMAIL:-}
+      BOOTSTRAP_VENUE_TYPE: ${BOOTSTRAP_VENUE_TYPE:-other}
+      BOOTSTRAP_CITY: ${BOOTSTRAP_CITY:-}
+      BOOTSTRAP_STREET: ${BOOTSTRAP_STREET:-}
+      BOOTSTRAP_HOUSE_NUMBER: ${BOOTSTRAP_HOUSE_NUMBER:-}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_FIRST_NAME: ${BOOTSTRAP_ADMIN_FIRST_NAME:-}
+      BOOTSTRAP_ADMIN_LAST_NAME: ${BOOTSTRAP_ADMIN_LAST_NAME:-}
+    secrets: [postgres_runtime_password, auth_token_key, metrics_token, operations_token, bootstrap_password]
+    entrypoint: [/bin/sh, -ec, 'export BOOTSTRAP_ADMIN_PASSWORD="$$(cat /run/secrets/bootstrap_password)"; exec /app/bootstrap']
+    tmpfs: [/tmp:uid=10001,gid=10001,mode=0700]
+  prometheus:
+    <<: *security
+    image: prom/prometheus:v3.10.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    user: '65534:65534'
+    networks: [backend, monitoring]
+    command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/prometheus, --storage.tsdb.retention.time=15d]
+    ports: ['127.0.0.1:9090:9090']
+    volumes: [./prometheus.yml:/etc/prometheus/prometheus.yml:ro, ./alerts.yml:/etc/prometheus/alerts.yml:ro, prometheus_data:/prometheus]
+    secrets: [metrics_token]
+    tmpfs: [/tmp:uid=65534,gid=65534,mode=0700]
+  alertmanager:
+    <<: *security
+    image: prom/alertmanager:v0.30.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    user: '65534:65534'
+    networks: [backend, monitoring]
+    command: [--config.file=/etc/alertmanager/alertmanager.yml, --storage.path=/alertmanager, --cluster.listen-address=]
+    ports: ['127.0.0.1:9093:9093']
+    volumes: [./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro, alertmanager_data:/alertmanager]
+    secrets: [operations_token]
+    tmpfs: [/tmp:uid=65534,gid=65534,mode=0700]
+networks:
+  backend: {internal: true}
+  frontend:
+    internal: true
+    ipam: {config: [{subnet: 172.29.10.0/24}]}
+  monitoring: {internal: true}
+  egress: {}
+volumes:
+  postgres_data: {}
+  media: {}
+  operations: {}
+  staging: {}
+  restic_repository: {}
+  recovered_media: {}
+  caddy_data: {}
+  caddy_config: {}
+  prometheus_data: {}
+  alertmanager_data: {}
+secrets:
+  postgres_admin_password: {file: '${SECRETS_DIR:-./secrets}/postgres_admin_password'}
+  postgres_runtime_password: {file: '${SECRETS_DIR:-./secrets}/postgres_runtime_password'}
+  postgres_backup_password: {file: '${SECRETS_DIR:-./secrets}/postgres_backup_password'}
+  auth_token_key: {file: '${SECRETS_DIR:-./secrets}/auth_token_key'}
+  metrics_token: {file: '${SECRETS_DIR:-./secrets}/metrics_token'}
+  operations_token: {file: '${SECRETS_DIR:-./secrets}/operations_token'}
+  restic_password: {file: '${SECRETS_DIR:-./secrets}/restic_password'}
+  bootstrap_password: {file: '${SECRETS_DIR:-./secrets}/bootstrap_password'}

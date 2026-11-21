@@ -1,0 +1,12 @@
+DROP TABLE lmsapp.user_invitations;
+DROP TRIGGER scope_security_revision ON lmsapp.admin_subdivisions;
+DROP FUNCTION lmsapp.scope_security_revision();
+DROP TRIGGER credentials_security_revision ON lmsapp.auth_details;
+DROP FUNCTION lmsapp.credentials_security_revision();
+DROP TRIGGER users_revoke_sessions ON lmsapp.users;
+DROP FUNCTION lmsapp.revoke_user_sessions();
+DROP TRIGGER users_security_revision ON lmsapp.users;
+DROP FUNCTION lmsapp.bump_user_security_revision();
+DROP TABLE lmsapp.user_sessions;
+ALTER TABLE lmsapp.auth_details DROP COLUMN must_change_password;
+ALTER TABLE lmsapp.users DROP COLUMN security_revision;

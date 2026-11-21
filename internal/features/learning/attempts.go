@@ -59,6 +59,11 @@ type publicQuestion struct {
 	Options     []publicOption `json:"options"`
 }
 type Attempt struct {
+	WorkforceStepID     *uuid.UUID       `json:"workforce_step_id"`
+	ProgramEnrollmentID *uuid.UUID       `json:"program_enrollment_id"`
+	CycleAttemptNumber  *int             `json:"cycle_attempt_number"`
+	CourseVersion       *int             `json:"course_version"`
+	CourseTitle         *string          `json:"course_title"`
 	ID                  uuid.UUID        `json:"id"`
 	ExamID              uuid.UUID        `json:"exam_id"`
 	CourseID            *uuid.UUID       `json:"course_id"`
@@ -85,12 +90,12 @@ type Attempt struct {
 	snapshot            examSnapshot
 }
 
-const attemptColumns = `a.id,a.exam_id,a.course_id,a.status::text,a.attempt_number,a.started_at,a.deadline_at,a.finished_at,a.score_points,a.score_percent,a.snapshot,a.saved_answers,a.reviewed_at,a.reviewer_id,a.user_id`
+const attemptColumns = `a.id,a.exam_id,a.course_id,a.status::text,a.attempt_number,a.started_at,a.deadline_at,a.finished_at,a.score_points,a.score_percent,a.snapshot,a.saved_answers,a.reviewed_at,a.reviewer_id,a.user_id,(SELECT c.version FROM lmsapp.courses c WHERE c.organization_id=a.organization_id AND c.id=a.course_id),(SELECT c.title FROM lmsapp.courses c WHERE c.organization_id=a.organization_id AND c.id=a.course_id),a.workforce_step_id,a.cycle_attempt_number,(SELECT enrollment_id FROM lmsapp.workforce_enrollment_steps s WHERE s.id=a.workforce_step_id AND s.organization_id=a.organization_id)`
 
 func scanAttempt(row pool.Row) (Attempt, error) {
 	var a Attempt
 	var snapshot, answers []byte
-	err := row.Scan(&a.ID, &a.ExamID, &a.CourseID, &a.Status, &a.AttemptNumber, &a.StartedAt, &a.DeadlineAt, &a.FinishedAt, &a.ScorePoints, &a.ScorePercent, &snapshot, &answers, &a.ReviewedAt, &a.ReviewerID, &a.UserID)
+	err := row.Scan(&a.ID, &a.ExamID, &a.CourseID, &a.Status, &a.AttemptNumber, &a.StartedAt, &a.DeadlineAt, &a.FinishedAt, &a.ScorePoints, &a.ScorePercent, &snapshot, &answers, &a.ReviewedAt, &a.ReviewerID, &a.UserID, &a.CourseVersion, &a.CourseTitle, &a.WorkforceStepID, &a.CycleAttemptNumber, &a.ProgramEnrollmentID)
 	if err != nil {
 		return a, err
 	}
@@ -268,19 +273,28 @@ func (h *Handler) startAttempt(w http.ResponseWriter, r *http.Request) {
 			respond(w, e)
 			return
 		}
-		if isExpired(a, time.Now()) {
-			a, e = finalizeAttempt(ctx, tx, p, a, true)
-			if e != nil {
-				respond(w, e)
-				return
-			}
-		}
-		if e = tx.Commit(ctx); e != nil {
+		var superseded bool
+		a, superseded, e = h.cancelSupersededAttempt(ctx, tx, p, a)
+		if e != nil {
 			respond(w, e)
 			return
 		}
-		adminapi.JSON(w, 200, publicAttempt(a, false))
-		return
+		if !superseded {
+			if isExpired(a, time.Now()) {
+				a, e = finalizeAttempt(ctx, tx, p, a, true)
+				if e != nil {
+					respond(w, e)
+					return
+				}
+			}
+			if e = tx.Commit(ctx); e != nil {
+				respond(w, e)
+				return
+			}
+			adminapi.JSON(w, 200, publicAttempt(a, false))
+			return
+		}
+		err = pool.ErrNoRows
 	}
 	if !errors.Is(err, pool.ErrNoRows) {
 		respond(w, err)
@@ -314,7 +328,7 @@ func (h *Handler) startAttempt(w http.ResponseWriter, r *http.Request) {
 		value := time.Now().UTC().Add(time.Duration(*minutes) * time.Minute)
 		deadline = &value
 	}
-	a, err := scanAttempt(tx.QueryRow(ctx, `INSERT INTO lmsapp.exam_attempts AS a(organization_id,user_id,exam_id,course_id,attempt_number,snapshot,deadline_at) SELECT $1,$2,$3,$4,COALESCE(max(attempt_number),0)+1,$5,$6 FROM lmsapp.exam_attempts WHERE organization_id=$1 AND user_id=$2 AND exam_id=$3 RETURNING `+attemptColumns, p.OrganizationID, p.UserID, id, course, encoded, deadline))
+	a, err := scanAttempt(tx.QueryRow(ctx, `INSERT INTO lmsapp.exam_attempts AS a(organization_id,user_id,exam_id,course_id,attempt_number,snapshot,deadline_at,workforce_step_id,cycle_attempt_number) SELECT $1,$2,$3,$4,COALESCE(max(attempt_number),0)+1,$5,$6,$7,$8 FROM lmsapp.exam_attempts WHERE organization_id=$1 AND user_id=$2 AND exam_id=$3 RETURNING `+attemptColumns, p.OrganizationID, p.UserID, id, course, encoded, deadline, summary.ProgramStepID, summary.AttemptsUsed+1))
 	if err != nil {
 		respond(w, err)
 		return
@@ -395,6 +409,13 @@ func (h *Handler) attemptAction(w http.ResponseWriter, r *http.Request, action s
 		if err != nil {
 			respond(w, err)
 			return
+		}
+		if !revoked {
+			a, revoked, err = h.cancelSupersededAttempt(ctx, tx, p, a)
+			if err != nil {
+				respond(w, err)
+				return
+			}
 		}
 		if !revoked && isExpired(a, time.Now()) {
 			a, err = finalizeAttempt(ctx, tx, p, a, true)

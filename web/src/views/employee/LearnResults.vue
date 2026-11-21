@@ -49,7 +49,12 @@ const { items, total, loading, error, load } = usePage(
         </thead>
         <tbody>
           <tr v-for="attempt in items" :key="attempt.id">
-            <td class="row-title">{{ attempt.title || attempt.exam_title }}</td>
+            <td class="row-title">
+              {{ attempt.title || attempt.exam_title }}
+              <div v-if="attempt.course_version" class="row-subtitle">
+                {{ attempt.course_title }} · версия {{ attempt.course_version }}
+              </div>
+            </td>
             <td>
               Попытка {{ attempt.attempt_number }}
               <div class="row-subtitle">

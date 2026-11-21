@@ -40,19 +40,27 @@ type Module struct {
 }
 
 type Course struct {
-	SubdivisionIDs []uuid.UUID `json:"subdivision_ids"`
-	ID             uuid.UUID   `json:"id"`
-	Title          string      `json:"title"`
-	Description    *string     `json:"description,omitempty"`
-	Category       string      `json:"category"`
-	Status         string      `json:"status"`
-	Duration       *int        `json:"duration,omitempty"`
-	Modules        []Module    `json:"modules,omitempty"`
-	CreatedAt      time.Time   `json:"created_at"`
-	UpdatedAt      time.Time   `json:"updated_at"`
+	PublishedByName   *string     `json:"published_by_name"`
+	FamilyID          uuid.UUID   `json:"family_id"`
+	Version           int         `json:"version"`
+	PreviousVersionID *uuid.UUID  `json:"previous_version_id"`
+	PublishedAt       *time.Time  `json:"published_at"`
+	PublishedBy       *uuid.UUID  `json:"published_by"`
+	VersionNotes      string      `json:"version_notes"`
+	SubdivisionIDs    []uuid.UUID `json:"subdivision_ids"`
+	ID                uuid.UUID   `json:"id"`
+	Title             string      `json:"title"`
+	Description       *string     `json:"description,omitempty"`
+	Category          string      `json:"category"`
+	Status            string      `json:"status"`
+	Duration          *int        `json:"duration,omitempty"`
+	Modules           []Module    `json:"modules,omitempty"`
+	CreatedAt         time.Time   `json:"created_at"`
+	UpdatedAt         time.Time   `json:"updated_at"`
 }
 
 type Input struct {
+	VersionNotes   *string     `json:"version_notes"`
 	SubdivisionIDs []uuid.UUID `json:"subdivision_ids"`
 	Title          string      `json:"title"`
 	Description    *string     `json:"description"`
@@ -62,6 +70,9 @@ type Input struct {
 }
 
 func (v Input) Validate() error {
+	if v.VersionNotes != nil && utf8.RuneCountInString(*v.VersionNotes) > 4000 {
+		return fmt.Errorf("version notes must be at most 4000 characters: %w", errInvalid)
+	}
 	if !resourcescope.ValidIDs(v.SubdivisionIDs) {
 		return fmt.Errorf("invalid subdivision_ids: %w", errInvalid)
 	}
@@ -168,6 +179,9 @@ func (h *Handler) Routes() []server.Route {
 		{Method: http.MethodGet, Path: "/admin/courses", Handler: h.list},
 		{Method: http.MethodPost, Path: "/admin/courses", Handler: h.create},
 		{Method: http.MethodGet, Path: "/admin/courses/{id}", Handler: h.get},
+		{Method: http.MethodGet, Path: "/admin/courses/{id}/versions", Handler: h.versions},
+		{Method: http.MethodPost, Path: "/admin/courses/{id}/revision", Handler: h.revision},
+		{Method: http.MethodPost, Path: "/admin/courses/{id}/copy", Handler: h.copyCourse},
 		{Method: http.MethodPut, Path: "/admin/courses/{id}", Handler: h.update},
 		{Method: http.MethodDelete, Path: "/admin/courses/{id}", Handler: h.delete},
 		{Method: http.MethodPost, Path: "/admin/courses/{id}/restore", Handler: h.restore},

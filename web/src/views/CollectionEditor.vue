@@ -23,6 +23,44 @@ const loading = ref(true),
   itemOpen = ref(false),
   uploadKey = ref(0),
   pendingUpload = ref("");
+const publishedVersion = ref(0),
+  versions = ref<Row[]>([]),
+  publicationNotes = ref(""),
+  acknowledgmentReport = ref<Row | null>(null),
+  snapshotPreview = ref<Row | null>(null);
+async function publishCollection() {
+  if (!editable.value || saving.value) return;
+  await save();
+  if (error.value) return;
+  saving.value = true;
+  try {
+    await request(`/admin/collections/${id}/publish`, {
+      method: "POST",
+      body: {
+        expected_version: publishedVersion.value,
+        notes: publicationNotes.value,
+      },
+    });
+    success.value =
+      "Новая версия опубликована. Сотрудникам нужно подтвердить ознакомление.";
+    publicationNotes.value = "";
+    acknowledgmentReport.value = null;
+    await load();
+  } catch (cause) {
+    error.value = (cause as Error).message;
+  } finally {
+    saving.value = false;
+  }
+}
+async function loadAcknowledgments(version: number) {
+  try {
+    acknowledgmentReport.value = await request<Row>(
+      `/admin/collections/${id}/acknowledgments?version=${version}`,
+    );
+  } catch (cause) {
+    error.value = (cause as Error).message;
+  }
+}
 const editable = computed(() => !id || canEditResource(originalScope.value));
 const form = reactive<{
   title: string;
@@ -82,6 +120,10 @@ async function load() {
       form.subdivision_ids = collection.subdivision_ids || [];
       originalScope.value = [...form.subdivision_ids];
       active.value = collection.is_active;
+      publishedVersion.value = collection.published_version || 0;
+      versions.value = (
+        await request<{ items: Row[] }>(`/admin/collections/${id}/versions`)
+      ).items;
     }
   } catch (cause) {
     error.value = (cause as Error).message;
@@ -108,7 +150,9 @@ async function save() {
       },
     );
     if (!id) await router.replace(`/knowledge/${result.id}`);
-    else success.value = "Коллекция сохранена.";
+    else
+      success.value =
+        "Черновик сохранён. Опубликуйте его, чтобы изменения увидели сотрудники.";
   } catch (cause) {
     error.value = (cause as Error).message;
   } finally {
@@ -237,9 +281,20 @@ async function deleteItem(item: Row) {
         class="button"
         type="button"
         :disabled="loading || uploading"
-        @click="previewOpen = true"
+        @click="
+          snapshotPreview = null;
+          previewOpen = true;
+        "
       >
-        Предпросмотр</button
+        Предпросмотр черновика</button
+      ><button
+        v-if="id && editable && active"
+        class="button"
+        type="button"
+        :disabled="saving || loading || uploading"
+        @click="publishCollection"
+      >
+        Опубликовать версию {{ publishedVersion + 1 }}</button
       ><button
         v-if="editable"
         class="button primary"
@@ -255,6 +310,89 @@ async function deleteItem(item: Row) {
   <div v-if="success" class="notice-box success-box" role="status">
     {{ success }}
   </div>
+  <section v-if="id && !loading" class="panel" style="margin-bottom: 20px">
+    <h2>
+      {{
+        publishedVersion
+          ? `Опубликована версия ${publishedVersion}`
+          : "Коллекция ещё не опубликована"
+      }}
+    </h2>
+    <p class="muted">
+      Редактирование сохраняется в черновике. Каждая публикация требует нового
+      подтверждения ознакомления.
+    </p>
+    <div v-if="editable && active" class="field">
+      <label for="collection-version-notes">Что изменилось</label
+      ><textarea
+        id="collection-version-notes"
+        v-model="publicationNotes"
+        class="input"
+        rows="2"
+        maxlength="4000"
+      />
+    </div>
+    <details>
+      <summary>История публикаций · {{ versions.length }}</summary>
+      <div v-for="version in versions" :key="version.id" class="toolbar">
+        <strong>Версия {{ version.version }}</strong
+        ><span class="muted small">{{
+          new Date(version.published_at).toLocaleString("ru-RU")
+        }}</span
+        ><span>{{ version.notes }}</span
+        ><span v-if="version.published_by_name" class="muted small"
+          >Автор: {{ version.published_by_name }}</span
+        ><button
+          type="button"
+          class="button small"
+          @click="
+            snapshotPreview = version.snapshot;
+            previewOpen = true;
+          "
+        >
+          Просмотреть</button
+        ><button
+          type="button"
+          class="button small"
+          @click="loadAcknowledgments(version.version)"
+        >
+          Ознакомление
+        </button>
+      </div>
+    </details>
+    <section v-if="acknowledgmentReport" style="margin-top: 16px">
+      <h3>Ознакомление · версия {{ acknowledgmentReport.version }}</h3>
+      <p>
+        {{ acknowledgmentReport.acknowledged }} из
+        {{ acknowledgmentReport.total }} сотрудников в вашем доступе
+      </p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Сотрудник</th>
+              <th>Подтверждение</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="person in acknowledgmentReport.items"
+              :key="person.user_id"
+            >
+              <td>{{ person.last_name }} {{ person.first_name }}</td>
+              <td>
+                {{
+                  person.acknowledged_at
+                    ? new Date(person.acknowledged_at).toLocaleString("ru-RU")
+                    : "Не ознакомлен"
+                }}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </section>
   <div v-if="loading" class="loading">Загружаем коллекцию…</div>
   <form v-else id="collection-form" @submit.prevent="save">
     <div v-if="!editable" class="notice-box" role="status">
@@ -382,9 +520,12 @@ async function deleteItem(item: Row) {
             class="button small"
             type="button"
             :disabled="uploading"
-            @click="previewOpen = true"
+            @click="
+              snapshotPreview = null;
+              previewOpen = true;
+            "
           >
-            Предпросмотр</button
+            Предпросмотр черновика</button
           ><button
             class="icon-button"
             type="button"
@@ -550,7 +691,7 @@ async function deleteItem(item: Row) {
   <LearningPreview
     v-if="previewOpen"
     kind="collection"
-    :value="previewValue"
+    :value="snapshotPreview || previewValue"
     @close="previewOpen = false"
   />
 </template>
