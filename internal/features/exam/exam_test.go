@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
 	core_postgres_pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool"
 	"github.com/google/uuid"
 )
@@ -37,7 +38,8 @@ func TestRoutesRejectUnauthenticatedAndEmployee(t *testing.T) {
 
 func TestInputValidateAnswerRules(t *testing.T) {
 	maxAttempts := 2
-	valid := Input{CourseID: uuid.New(), Title: "Safety exam", PassingScorePercent: 80, MaxAttempts: &maxAttempts, Questions: []Question{{Type: "single_choice", Text: "Which?", Position: 1, Points: 1, Options: []Option{{Text: "A", Position: 1, IsCorrect: true}, {Text: "B", Position: 2}}}}}
+	courseID := uuid.New()
+	valid := Input{CourseID: &courseID, Title: "Safety exam", PassingScorePercent: 80, MaxAttempts: &maxAttempts, Questions: []Question{{ID: uuid.New(), Type: "single_choice", Text: "Which?", Position: 1, Points: 1, Options: []Option{{ID: uuid.New(), Text: "A", Position: 1, IsCorrect: true}, {ID: uuid.New(), Text: "B", Position: 2}}}}}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid exam: %v", err)
 	}
@@ -45,7 +47,13 @@ func TestInputValidateAnswerRules(t *testing.T) {
 		"two correct single choice": func(v *Input) { v.Questions[0].Options[1].IsCorrect = true },
 		"no correct choice":         func(v *Input) { v.Questions[0].Options[0].IsCorrect = false },
 		"duplicate option position": func(v *Input) { v.Questions[0].Options[1].Position = 1 },
-		"zero question points":      func(v *Input) { v.Questions[0].Points = 0 },
+		"duplicate option ID":       func(v *Input) { v.Questions[0].Options[1].ID = v.Questions[0].Options[0].ID },
+		"duplicate question ID": func(v *Input) {
+			question := v.Questions[0]
+			question.Position = 2
+			v.Questions = append(v.Questions, question)
+		},
+		"zero question points": func(v *Input) { v.Questions[0].Points = 0 },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -57,5 +65,13 @@ func TestInputValidateAnswerRules(t *testing.T) {
 				t.Fatal("expected validation error")
 			}
 		})
+	}
+}
+
+func TestForbiddenScopeMapsTo403(t *testing.T) {
+	w := httptest.NewRecorder()
+	respondDB(w, resourcescope.ErrForbidden)
+	if w.Code != 403 {
+		t.Fatalf("status=%d", w.Code)
 	}
 }

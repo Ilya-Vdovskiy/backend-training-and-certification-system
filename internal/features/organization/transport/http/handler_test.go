@@ -10,15 +10,15 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestManagerCannotPatchOrganization(t *testing.T) {
+func TestDepartmentAdminCannotPatchOrganization(t *testing.T) {
 	id := uuid.New()
 	r := httptest.NewRequest(http.MethodPatch, "/admin/organizations/"+id.String(), strings.NewReader(`{"name":"Changed"}`))
 	r.SetPathValue("id", id.String())
-	r = r.WithContext(core_auth.WithPrincipal(r.Context(), core_auth.Principal{UserID: uuid.New(), OrganizationID: id, Role: "manager"}))
+	r = r.WithContext(core_auth.WithPrincipal(r.Context(), core_auth.Principal{UserID: uuid.New(), OrganizationID: id, Role: "admin"}))
 	w := httptest.NewRecorder()
 	NewHandler(nil).patch(w, r)
 	if w.Code != http.StatusForbidden {
-		t.Fatalf("manager patch status = %d, want 403", w.Code)
+		t.Fatalf("department administrator patch status = %d, want 403", w.Code)
 	}
 }
 
@@ -32,8 +32,8 @@ func TestOrganizationPathCannotCrossTenant(t *testing.T) {
 		t.Fatal("tenant admin gained access to another organization")
 	}
 	_, allowed = parseID(r, core_auth.Principal{OrganizationID: owner, Role: "super_admin"})
-	if !allowed {
-		t.Fatal("super administrator should be able to manage organizations")
+	if allowed {
+		t.Fatal("platform session must enter an organization through impersonation")
 	}
 }
 
@@ -56,13 +56,43 @@ func TestOrganizationValidationRejectsUnsafeLogoURL(t *testing.T) {
 	}
 }
 
-func TestInitialAdminInput(t *testing.T) {
-	in := initialAdminInput{FirstName: " Test ", LastName: "Admin", Email: "Admin@example.com", Login: "Admin@example.com", Password: "long-test-password-123"}
-	if !in.normalizeAndValidate() || in.Email != "admin@example.com" || in.SubdivisionName != "Main" {
+func TestInitialOwnerInput(t *testing.T) {
+	in := initialOwnerInput{FirstName: " Test ", LastName: "Admin", Email: "Admin@example.com", Login: "Admin@example.com", Password: "long-test-password-123"}
+	if !in.normalizeAndValidate() || in.Email != "admin@example.com" {
 		t.Fatal("valid initial administrator input rejected or not normalized")
 	}
 	in.Password = "short"
 	if in.normalizeAndValidate() {
 		t.Fatal("short password accepted")
+	}
+}
+
+func TestOwnerInputRejectsRemovedSubdivisionField(t *testing.T) {
+	r := httptest.NewRequest("POST", "/platform/organizations", strings.NewReader(`{"first_name":"Owner","subdivision_name":"Main"}`))
+	r.Header.Set("Content-Type", "application/json")
+	var input initialOwnerInput
+	if decode(r, &input) == nil {
+		t.Fatal("removed subdivision input accepted")
+	}
+}
+
+func TestPlatformRestoreRejectsTenantAndImpersonatedSessions(t *testing.T) {
+	for _, tc := range []struct {
+		name, role string
+		actor      uuid.UUID
+	}{{"unauthenticated", "", uuid.Nil}, {"employee", "employee", uuid.Nil}, {"department administrator", "admin", uuid.Nil}, {"organization owner", "owner", uuid.Nil}, {"impersonated platform operator", "super_admin", uuid.New()}} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := uuid.New()
+			r := httptest.NewRequest("POST", "/platform/organizations/"+id.String()+"/restore", nil)
+			r.SetPathValue("id", id.String())
+			if tc.role != "" {
+				r = r.WithContext(core_auth.WithPrincipal(r.Context(), core_auth.Principal{UserID: uuid.New(), OrganizationID: uuid.New(), Role: tc.role, ActorID: tc.actor}))
+			}
+			w := httptest.NewRecorder()
+			NewHandler(nil).platformRestore(w, r)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("status=%d,want403", w.Code)
+			}
+		})
 	}
 }

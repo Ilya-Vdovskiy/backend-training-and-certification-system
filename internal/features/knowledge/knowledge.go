@@ -8,6 +8,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	lessoncontent "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/course"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
+
 	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
 	server "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/transport/http/server"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/adminapi"
@@ -69,14 +72,14 @@ type ItemInput struct {
 }
 
 func (v ItemInput) Validate() error {
-	if v.Type != "recipe" && v.Type != "service" && v.Type != "information" {
+	if v.Type != "" && v.Type != "recipe" && v.Type != "service" && v.Type != "information" {
 		return fmt.Errorf("type must be recipe, service or information: %w", errInvalid)
 	}
 	if n := utf8.RuneCountInString(strings.TrimSpace(v.Name)); n < 1 || n > 100 {
 		return fmt.Errorf("name must contain 1 to 100 characters: %w", errInvalid)
 	}
-	if v.Position < 1 {
-		return fmt.Errorf("position must be positive: %w", errInvalid)
+	if v.Position < 1 || v.Position > 2147483647 {
+		return fmt.Errorf("position must be 1..2147483647: %w", errInvalid)
 	}
 	var content any
 	if err := json.Unmarshal(v.Content, &content); err != nil {
@@ -86,6 +89,17 @@ func (v ItemInput) Validate() error {
 	case map[string]any:
 		if len(x) == 0 {
 			return fmt.Errorf("content must be nonempty: %w", errInvalid)
+		}
+		if _, present := x["blocks"]; present {
+			var content struct {
+				Blocks []lessoncontent.Block `json:"blocks"`
+			}
+			if err := json.Unmarshal(v.Content, &content); err != nil || len(content.Blocks) == 0 {
+				return fmt.Errorf("at least one content block is required: %w", errInvalid)
+			}
+			if err := lessoncontent.ValidateBlocks(content.Blocks); err != nil {
+				return fmt.Errorf("%v: %w", err, errInvalid)
+			}
 		}
 	case []any:
 		if len(x) == 0 {
@@ -110,6 +124,7 @@ func (h *Handler) Routes() []server.Route {
 		{Method: http.MethodPut, Path: "/admin/collections/{id}", Handler: h.updateCollection},
 		{Method: http.MethodDelete, Path: "/admin/collections/{id}", Handler: h.archiveCollection},
 		{Method: http.MethodPost, Path: "/admin/collections/{id}/archive", Handler: h.archiveCollection},
+		{Method: http.MethodPost, Path: "/admin/collections/{id}/restore", Handler: h.restoreCollection},
 		{Method: http.MethodGet, Path: "/admin/collections/{id}/items", Handler: h.listItems},
 		{Method: http.MethodPost, Path: "/admin/collections/{id}/items", Handler: h.createItem},
 		{Method: http.MethodGet, Path: "/admin/collections/{id}/items/{item_id}", Handler: h.getItem},
@@ -117,17 +132,17 @@ func (h *Handler) Routes() []server.Route {
 		{Method: http.MethodDelete, Path: "/admin/collections/{id}/items/{item_id}", Handler: h.deleteItem},
 	}
 }
-func principal(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+func principal(w http.ResponseWriter, r *http.Request) (coreauth.Principal, bool) {
 	p, ok := coreauth.FromContext(r.Context())
 	if !ok || p.UserID == uuid.Nil || p.OrganizationID == uuid.Nil {
 		adminapi.Error(w, 401, "authentication required")
-		return uuid.Nil, false
+		return p, false
 	}
-	if !coreauth.CanManage(p.Role) {
+	if p.Role != "owner" && p.Role != "admin" {
 		adminapi.Error(w, 403, "insufficient permissions")
-		return uuid.Nil, false
+		return p, false
 	}
-	return p.OrganizationID, true
+	return p, true
 }
 func collectionID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	id, err := uuid.Parse(r.PathValue("id"))
@@ -146,6 +161,14 @@ func itemID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	return id, true
 }
 func databaseError(w http.ResponseWriter, err error) {
+	if errors.Is(err, resourcescope.ErrForbidden) {
+		adminapi.Error(w, 403, "resource outside permitted subdivisions")
+		return
+	}
+	if errors.Is(err, resourcescope.ErrInvalid) {
+		adminapi.Error(w, 400, "invalid subdivision_ids")
+		return
+	}
 	if errors.Is(err, core_postgres_pool.ErrNoRows) {
 		adminapi.Error(w, 404, "not found")
 		return

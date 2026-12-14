@@ -1,0 +1,18 @@
+# Set RESTIC_REPOSITORY=s3:https://storage.example.net/bucket/lms in the production env.
+# Put provider credentials in SECRETS_DIR; this overlay never creates or sends mail.
+x-s3-environment: &s3-environment
+  AWS_ACCESS_KEY_ID_FILE: /run/secrets/aws_access_key_id
+  AWS_SECRET_ACCESS_KEY_FILE: /run/secrets/aws_secret_access_key
+services:
+  tools:
+    environment: *s3-environment
+    secrets: [aws_access_key_id, aws_secret_access_key]
+  backup:
+    environment: *s3-environment
+    secrets: [aws_access_key_id, aws_secret_access_key]
+  migrate:
+    environment: *s3-environment
+    secrets: [aws_access_key_id, aws_secret_access_key]
+secrets:
+  aws_access_key_id: {file: '${SECRETS_DIR:-./secrets}/aws_access_key_id'}
+  aws_secret_access_key: {file: '${SECRETS_DIR:-./secrets}/aws_secret_access_key'}

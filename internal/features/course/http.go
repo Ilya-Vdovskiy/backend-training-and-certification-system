@@ -30,9 +30,14 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		offset = v
 	}
+	status, valid := courseListStatus(r.URL.Query().Get("status"))
+	if !valid {
+		writeError(w, 400, "invalid status")
+		return
+	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	items, err := h.listRows(ctx, p.OrganizationID, limit, offset)
+	items, err := h.listRows(ctx, p, limit, offset, status)
 	if err != nil {
 		respondDB(w, err)
 		return
@@ -50,7 +55,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	item, err := h.load(ctx, p.OrganizationID, id)
+	item, err := h.load(ctx, p, id)
 	if err != nil {
 		respondDB(w, err)
 		return
@@ -68,7 +73,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	item, err := h.save(ctx, p.OrganizationID, p.UserID, input, true)
+	item, err := h.save(ctx, p, p.UserID, input, true)
 	if err != nil {
 		respondDB(w, err)
 		return
@@ -90,7 +95,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	item, err := h.save(ctx, p.OrganizationID, id, input, false)
+	item, err := h.save(ctx, p, id, input, false)
 	if err != nil {
 		respondDB(w, err)
 		return
@@ -110,7 +115,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request, status string) 
 	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	item, err := h.changeStatus(ctx, p.OrganizationID, id, status)
+	item, err := h.changeStatus(ctx, p, id, status)
 	if err != nil {
 		if errors.Is(err, errInvalid) {
 			writeError(w, 400, err.Error())
@@ -124,4 +129,33 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request, status string) 
 
 func contextTimeout(r *http.Request) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(r.Context(), 10*time.Second)
+}
+
+func courseListStatus(raw string) (string, bool) {
+	if raw == "" {
+		return "active", true
+	}
+	switch raw {
+	case "active", "draft", "published", "archived", "all":
+		return raw, true
+	}
+	return "", false
+}
+func (h *Handler) restore(w http.ResponseWriter, r *http.Request) { h.status(w, r, "draft") }
+func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
+	p, ok := principal(w, r)
+	if !ok {
+		return
+	}
+	id, ok := routeID(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := contextTimeout(r)
+	defer cancel()
+	if err := h.deleteRow(ctx, p, id); err != nil {
+		respondDB(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

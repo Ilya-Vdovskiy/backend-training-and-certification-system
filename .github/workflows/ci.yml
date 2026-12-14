@@ -1,0 +1,127 @@
+name: Checks and disposable recovery
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version: 1.26.11, cache: true}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22.23.5, cache: npm, cache-dependency-path: web/package-lock.json}
+      - name: Go formatting, vet and race tests
+        run: |
+          test -z "$(gofmt -l cmd internal)"
+          go vet ./cmd/... ./internal/...
+          go test -race ./cmd/... ./internal/...
+      - name: Frontend types, build and PWA
+        run: |
+          npm --prefix web ci
+          npm --prefix web run check
+          npm --prefix web run build
+      - name: Production tool tests and configuration
+        run: |
+          python3 -m unittest discover -s deploy -p 'test_*.py'
+          python3 scripts/production.py --env-file deploy/.env.example config
+  disposable-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22.23.5}
+      - name: Prepare isolated credentials and release config
+        run: |
+          cp deploy/.env.example /tmp/lms-ci.env
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          path=Path('/tmp/lms-ci.env')
+          text=path.read_text().replace('RELEASE_TAG=sample-0000000','RELEASE_TAG='+os.environ['GITHUB_SHA']).replace('COMPOSE_PROJECT_NAME=lms-production','COMPOSE_PROJECT_NAME=lms-ci-'+os.environ['GITHUB_RUN_ID']).replace('SECRETS_DIR=./secrets','SECRETS_DIR=/tmp/lms-ci-secrets')
+          text=text.replace('LMS_DOMAIN=training.example.com','LMS_DOMAIN=localhost').replace('COMPOSE_OVERLAYS=\n','COMPOSE_OVERLAYS=/tmp/lms-ci-loopback.yaml\n')
+          values={'BOOTSTRAP_ORGANIZATION_NAME':'CI Recovery','BOOTSTRAP_ORGANIZATION_EMAIL':'ci@example.com','BOOTSTRAP_CITY':'Moscow','BOOTSTRAP_STREET':'Testing','BOOTSTRAP_HOUSE_NUMBER':'1','BOOTSTRAP_ADMIN_EMAIL':'admin@example.com','BOOTSTRAP_ADMIN_FIRST_NAME':'Test','BOOTSTRAP_ADMIN_LAST_NAME':'Operator'}
+          for key,value in values.items(): text=text.replace(key+'=\n',key+'='+value+'\n')
+          path.write_text(text)
+          PY
+          cat >/tmp/lms-ci-loopback.yaml <<'YAML'
+          services:
+            caddy:
+              ports: !override ['127.0.0.1:80:80', '127.0.0.1:443:443']
+          YAML
+          python3 scripts/production.py --env-file /tmp/lms-ci.env init-secrets
+          python3 scripts/production.py --env-file /tmp/lms-ci.env build
+      - name: Start clean production services and verify the HTTPS learning path
+        env:
+          QA_ALLOW_WRITES: isolated
+          QA_BASE_URL: https://localhost
+          BOOTSTRAP_ADMIN_EMAIL: admin@example.com
+          NODE_EXTRA_CA_CERTS: /tmp/lms-ci-ca.crt
+        run: |
+          compose() { docker compose --env-file /tmp/lms-ci.env -f deploy/compose.production.yaml -f /tmp/lms-ci-loopback.yaml "$@"; }
+          compose up -d --wait --wait-timeout 120 postgres
+          python3 scripts/production.py --env-file /tmp/lms-ci.env repo-init
+          compose run --rm --no-deps migrate
+          compose up -d --no-deps --wait --wait-timeout 120 api web caddy
+          compose --profile monitoring up -d --no-deps --wait --wait-timeout 120 prometheus alertmanager
+          compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt >/tmp/lms-ci-ca.crt
+          curl --fail --silent --show-error --cacert /tmp/lms-ci-ca.crt https://localhost/api/v1/readyz
+          curl --fail --silent --show-error --cacert /tmp/lms-ci-ca.crt https://localhost/ -o /tmp/lms-ci-index.html
+          curl --fail --silent --show-error --retry 10 --retry-connrefused http://127.0.0.1:9090/-/ready
+          curl --fail --silent --show-error --retry 10 --retry-connrefused http://127.0.0.1:9093/-/ready
+          test "$(curl --silent --show-error --cacert /tmp/lms-ci-ca.crt -o /dev/null -w '%{http_code}' https://localhost/api/v1/internal/metrics)" = 404
+          test "$(compose exec -T api stat -c '%u:%g %a' /var/lib/lms/media)" = '10001:10001 700'
+          compose --profile tools run --rm --no-deps bootstrap
+          python3 scripts/production.py --env-file /tmp/lms-ci.env verify-roles
+          export BOOTSTRAP_ADMIN_PASSWORD="$(cat /tmp/lms-ci-secrets/bootstrap_password)"
+          node scripts/verify-learning.mjs
+          node deploy/verify_restored_learning.mjs capture out/qa-learning/state.json /tmp/lms-ci-before-restore.json
+          compose restart api
+          curl --fail --silent --show-error --retry 10 --retry-connrefused --cacert /tmp/lms-ci-ca.crt https://localhost/api/v1/readyz
+          node deploy/verify_restored_learning.mjs verify out/qa-learning/state.json /tmp/lms-ci-before-restore.json
+      - name: Exercise browser PWA over the disposable gateway
+        env:
+          QA_ALLOW_WRITES: isolated
+          QA_PWA_BASE: https://localhost
+          PLAYWRIGHT_MODULE: /tmp/lms-ci-browser/node_modules/playwright/test
+        run: |
+          npm install --prefix /tmp/lms-ci-browser --no-save --no-package-lock playwright@1.64.1
+          /tmp/lms-ci-browser/node_modules/.bin/playwright install --with-deps chromium
+          browser="$(node -p 'require(process.env.PLAYWRIGHT_MODULE).chromium.executablePath()')"
+          spki="$(openssl s_client -connect 127.0.0.1:443 -servername localhost -CAfile /tmp/lms-ci-ca.crt -verify_return_error </dev/null 2>/dev/null | openssl x509 -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)"
+          printf '#!/bin/sh\nexec "%s" --ignore-certificate-errors-spki-list=%s "$@"\n' "$browser" "$spki" >/tmp/lms-ci-chrome
+          chmod 700 /tmp/lms-ci-chrome
+          CHROME_PATH=/tmp/lms-ci-chrome node scripts/verify-learning-pwa.cjs
+      - name: Restore encrypted data and start an API on the recovered database
+        env:
+          QA_ALLOW_WRITES: isolated
+          QA_BASE_URL: https://localhost
+          NODE_EXTRA_CA_CERTS: /tmp/lms-ci-ca.crt
+        run: |
+          compose() { docker compose --env-file /tmp/lms-ci.env -f deploy/compose.production.yaml -f /tmp/lms-ci-loopback.yaml "$@"; }
+          python3 scripts/production.py --env-file /tmp/lms-ci.env backup
+          python3 scripts/production.py --env-file /tmp/lms-ci.env restore-drill
+          python3 scripts/production.py --env-file /tmp/lms-ci.env restore --database lms_recovered_ci --confirm restore:lms_recovered_ci
+          cat >/tmp/lms-ci-restored.yaml <<'YAML'
+          services:
+            api:
+              environment:
+                POSTGRES_DB: lms_recovered_ci
+              volumes:
+                - type: volume
+                  source: recovered_media
+                  target: /var/lib/lms/media
+                  volume: {subpath: lms_recovered_ci, nocopy: true}
+          YAML
+          compose -f /tmp/lms-ci-restored.yaml up -d --no-deps --wait --wait-timeout 120 api
+          node deploy/verify_restored_learning.mjs verify out/qa-learning/state.json /tmp/lms-ci-before-restore.json
+          python3 scripts/production.py --env-file /tmp/lms-ci.env status
+      - name: Remove only disposable CI containers and volumes
+        if: always()
+        run: docker compose --env-file /tmp/lms-ci.env -f deploy/compose.production.yaml -f /tmp/lms-ci-loopback.yaml --profile tools --profile monitoring down --volumes --remove-orphans

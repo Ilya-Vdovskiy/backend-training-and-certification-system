@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/adminapi"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
 	"github.com/google/uuid"
 )
 
@@ -30,6 +31,9 @@ func decodeItem(w http.ResponseWriter, r *http.Request) (ItemInput, bool) {
 		adminapi.Error(w, 400, "invalid JSON body")
 		return input, false
 	}
+	if input.Type == "" {
+		input.Type = "information"
+	}
 	if err := input.Validate(); err != nil {
 		adminapi.Error(w, 400, err.Error())
 		return input, false
@@ -38,7 +42,7 @@ func decodeItem(w http.ResponseWriter, r *http.Request) (ItemInput, bool) {
 }
 
 func (h *Handler) listCollections(w http.ResponseWriter, r *http.Request) {
-	org, ok := principal(w, r)
+	p, ok := principal(w, r)
 	if !ok {
 		return
 	}
@@ -47,9 +51,14 @@ func (h *Handler) listCollections(w http.ResponseWriter, r *http.Request) {
 		adminapi.Error(w, 400, "invalid pagination")
 		return
 	}
+	status, valid := resourcescope.ArchiveStatus(r.URL.Query().Get("status"))
+	if !valid {
+		adminapi.Error(w, 400, "invalid status")
+		return
+	}
 	ctx, cancel := requestContext(r)
 	defer cancel()
-	items, err := h.listCollectionRows(ctx, org, limit, offset)
+	items, err := h.listCollectionRows(ctx, p, limit, offset, status)
 	if err != nil {
 		databaseError(w, err)
 		return
@@ -57,7 +66,7 @@ func (h *Handler) listCollections(w http.ResponseWriter, r *http.Request) {
 	adminapi.JSON(w, 200, map[string]any{"items": items, "limit": limit, "offset": offset})
 }
 func (h *Handler) getCollection(w http.ResponseWriter, r *http.Request) {
-	org, ok := principal(w, r)
+	p, ok := principal(w, r)
 	if !ok {
 		return
 	}
@@ -67,7 +76,7 @@ func (h *Handler) getCollection(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := requestContext(r)
 	defer cancel()
-	item, err := h.loadCollection(ctx, org, id)
+	item, err := h.loadCollection(ctx, p, id)
 	if err != nil {
 		databaseError(w, err)
 		return
@@ -75,7 +84,7 @@ func (h *Handler) getCollection(w http.ResponseWriter, r *http.Request) {
 	adminapi.JSON(w, 200, item)
 }
 func (h *Handler) createCollection(w http.ResponseWriter, r *http.Request) {
-	org, ok := principal(w, r)
+	p, ok := principal(w, r)
 	if !ok {
 		return
 	}
@@ -85,7 +94,7 @@ func (h *Handler) createCollection(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := requestContext(r)
 	defer cancel()
-	item, err := h.saveCollection(ctx, org, uuid.Nil, input, true)
+	item, err := h.saveCollection(ctx, p, uuid.Nil, input, true)
 	if err != nil {
 		databaseError(w, err)
 		return
@@ -93,7 +102,7 @@ func (h *Handler) createCollection(w http.ResponseWriter, r *http.Request) {
 	adminapi.JSON(w, 201, item)
 }
 func (h *Handler) updateCollection(w http.ResponseWriter, r *http.Request) {
-	org, ok := principal(w, r)
+	p, ok := principal(w, r)
 	if !ok {
 		return
 	}
@@ -107,7 +116,7 @@ func (h *Handler) updateCollection(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := requestContext(r)
 	defer cancel()
-	item, err := h.saveCollection(ctx, org, id, input, false)
+	item, err := h.saveCollection(ctx, p, id, input, false)
 	if err != nil {
 		databaseError(w, err)
 		return
@@ -115,7 +124,7 @@ func (h *Handler) updateCollection(w http.ResponseWriter, r *http.Request) {
 	adminapi.JSON(w, 200, item)
 }
 func (h *Handler) archiveCollection(w http.ResponseWriter, r *http.Request) {
-	org, ok := principal(w, r)
+	p, ok := principal(w, r)
 	if !ok {
 		return
 	}
@@ -125,7 +134,7 @@ func (h *Handler) archiveCollection(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := requestContext(r)
 	defer cancel()
-	item, err := h.archiveCollectionRow(ctx, org, id)
+	item, err := h.archiveCollectionRow(ctx, p, id)
 	if err != nil {
 		databaseError(w, err)
 		return
@@ -134,7 +143,7 @@ func (h *Handler) archiveCollection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listItems(w http.ResponseWriter, r *http.Request) {
-	org, ok := principal(w, r)
+	p, ok := principal(w, r)
 	if !ok {
 		return
 	}
@@ -149,7 +158,7 @@ func (h *Handler) listItems(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := requestContext(r)
 	defer cancel()
-	items, err := h.listItemRows(ctx, org, col, limit, offset)
+	items, err := h.listItemRows(ctx, p, col, limit, offset)
 	if err != nil {
 		databaseError(w, err)
 		return
@@ -157,7 +166,7 @@ func (h *Handler) listItems(w http.ResponseWriter, r *http.Request) {
 	adminapi.JSON(w, 200, map[string]any{"items": items, "limit": limit, "offset": offset})
 }
 func (h *Handler) getItem(w http.ResponseWriter, r *http.Request) {
-	org, ok := principal(w, r)
+	p, ok := principal(w, r)
 	if !ok {
 		return
 	}
@@ -171,7 +180,7 @@ func (h *Handler) getItem(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := requestContext(r)
 	defer cancel()
-	item, err := h.loadItem(ctx, org, col, id)
+	item, err := h.loadItem(ctx, p, col, id)
 	if err != nil {
 		databaseError(w, err)
 		return
@@ -179,7 +188,7 @@ func (h *Handler) getItem(w http.ResponseWriter, r *http.Request) {
 	adminapi.JSON(w, 200, item)
 }
 func (h *Handler) createItem(w http.ResponseWriter, r *http.Request) {
-	org, ok := principal(w, r)
+	p, ok := principal(w, r)
 	if !ok {
 		return
 	}
@@ -193,7 +202,7 @@ func (h *Handler) createItem(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := requestContext(r)
 	defer cancel()
-	item, err := h.saveItem(ctx, org, col, uuid.Nil, input, true)
+	item, err := h.saveItem(ctx, p, col, uuid.Nil, input, true)
 	if err != nil {
 		databaseError(w, err)
 		return
@@ -201,7 +210,7 @@ func (h *Handler) createItem(w http.ResponseWriter, r *http.Request) {
 	adminapi.JSON(w, 201, item)
 }
 func (h *Handler) updateItem(w http.ResponseWriter, r *http.Request) {
-	org, ok := principal(w, r)
+	p, ok := principal(w, r)
 	if !ok {
 		return
 	}
@@ -219,7 +228,7 @@ func (h *Handler) updateItem(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := requestContext(r)
 	defer cancel()
-	item, err := h.saveItem(ctx, org, col, id, input, false)
+	item, err := h.saveItem(ctx, p, col, id, input, false)
 	if err != nil {
 		databaseError(w, err)
 		return
@@ -227,7 +236,7 @@ func (h *Handler) updateItem(w http.ResponseWriter, r *http.Request) {
 	adminapi.JSON(w, 200, item)
 }
 func (h *Handler) deleteItem(w http.ResponseWriter, r *http.Request) {
-	org, ok := principal(w, r)
+	p, ok := principal(w, r)
 	if !ok {
 		return
 	}
@@ -241,9 +250,28 @@ func (h *Handler) deleteItem(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := requestContext(r)
 	defer cancel()
-	if err := h.deleteItemRow(ctx, org, col, id); err != nil {
+	if err := h.deleteItemRow(ctx, p, col, id); err != nil {
 		databaseError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) restoreCollection(w http.ResponseWriter, r *http.Request) {
+	p, ok := principal(w, r)
+	if !ok {
+		return
+	}
+	id, ok := collectionID(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := requestContext(r)
+	defer cancel()
+	item, err := h.restoreCollectionRow(ctx, p, id)
+	if err != nil {
+		databaseError(w, err)
+		return
+	}
+	adminapi.JSON(w, 200, item)
 }

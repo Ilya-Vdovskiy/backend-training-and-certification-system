@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/runtimeconfig"
 	core_pgx_pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool/pgx"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -28,6 +29,10 @@ type bootstrapInput struct {
 }
 
 func envInput() (bootstrapInput, error) {
+	password, err := runtimeconfig.Secret("BOOTSTRAP_ADMIN_PASSWORD")
+	if err != nil {
+		return bootstrapInput{}, err
+	}
 	in := bootstrapInput{
 		organizationName:  strings.TrimSpace(os.Getenv("BOOTSTRAP_ORGANIZATION_NAME")),
 		organizationEmail: strings.ToLower(strings.TrimSpace(os.Getenv("BOOTSTRAP_ORGANIZATION_EMAIL"))),
@@ -36,20 +41,41 @@ func envInput() (bootstrapInput, error) {
 		street:            strings.TrimSpace(os.Getenv("BOOTSTRAP_STREET")),
 		houseNumber:       strings.TrimSpace(os.Getenv("BOOTSTRAP_HOUSE_NUMBER")),
 		adminEmail:        strings.ToLower(strings.TrimSpace(os.Getenv("BOOTSTRAP_ADMIN_EMAIL"))),
-		adminPassword:     os.Getenv("BOOTSTRAP_ADMIN_PASSWORD"),
+		adminPassword:     password,
 		adminFirstName:    strings.TrimSpace(os.Getenv("BOOTSTRAP_ADMIN_FIRST_NAME")),
 		adminLastName:     strings.TrimSpace(os.Getenv("BOOTSTRAP_ADMIN_LAST_NAME")),
 	}
 	if in.venueType == "" {
 		in.venueType = "other"
 	}
-	if len(in.organizationName) < 3 || len(in.organizationName) > 100 || len(in.organizationEmail) > 100 || len(in.venueType) > 50 || len(in.city) < 3 || len(in.city) > 100 || len(in.street) < 3 || len(in.street) > 100 || len(in.houseNumber) < 1 || len(in.houseNumber) > 20 || len(in.adminFirstName) < 1 || len(in.adminFirstName) > 50 || len(in.adminLastName) < 1 || len(in.adminLastName) > 50 || len(in.adminEmail) > 100 || len(in.adminPassword) < 12 || len(in.adminPassword) > 72 {
-		return bootstrapInput{}, fmt.Errorf("invalid or missing BOOTSTRAP_* values")
+	for _, field := range []struct {
+		name  string
+		value string
+		min   int
+		max   int
+	}{
+		{"BOOTSTRAP_ORGANIZATION_NAME", in.organizationName, 3, 100},
+		{"BOOTSTRAP_ORGANIZATION_EMAIL", in.organizationEmail, 1, 100},
+		{"BOOTSTRAP_VENUE_TYPE", in.venueType, 1, 50},
+		{"BOOTSTRAP_CITY", in.city, 3, 100},
+		{"BOOTSTRAP_STREET", in.street, 3, 100},
+		{"BOOTSTRAP_HOUSE_NUMBER", in.houseNumber, 1, 20},
+		{"BOOTSTRAP_ADMIN_EMAIL", in.adminEmail, 1, 100},
+		{"BOOTSTRAP_ADMIN_PASSWORD", in.adminPassword, 12, 72},
+		{"BOOTSTRAP_ADMIN_FIRST_NAME", in.adminFirstName, 1, 50},
+		{"BOOTSTRAP_ADMIN_LAST_NAME", in.adminLastName, 1, 50},
+	} {
+		if size := len(field.value); size < field.min || size > field.max {
+			return bootstrapInput{}, fmt.Errorf("%s must contain %d to %d bytes", field.name, field.min, field.max)
+		}
 	}
-	for _, email := range []string{in.organizationEmail, in.adminEmail} {
-		address, err := mail.ParseAddress(email)
-		if err != nil || address.Address != email {
-			return bootstrapInput{}, fmt.Errorf("invalid bootstrap email")
+	for _, field := range []struct{ name, value string }{
+		{"BOOTSTRAP_ORGANIZATION_EMAIL", in.organizationEmail},
+		{"BOOTSTRAP_ADMIN_EMAIL", in.adminEmail},
+	} {
+		address, err := mail.ParseAddress(field.value)
+		if err != nil || address.Address != field.value {
+			return bootstrapInput{}, fmt.Errorf("%s must be a valid email address", field.name)
 		}
 	}
 	return in, nil
@@ -88,17 +114,14 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("hash bootstrap password: %w", err)
 	}
-	var organizationID, subdivisionID, userID uuid.UUID
+	var organizationID, userID uuid.UUID
 	if err := tx.QueryRow(ctx, `INSERT INTO lmsapp.organizations(name,email,city,street,house_number,venue_type) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, in.organizationName, in.organizationEmail, in.city, in.street, in.houseNumber, in.venueType).Scan(&organizationID); err != nil {
 		return fmt.Errorf("create organization: %w", err)
 	}
-	if err := tx.QueryRow(ctx, `INSERT INTO lmsapp.subdivisions(organization_id,name) VALUES($1,'Main') RETURNING id`, organizationID).Scan(&subdivisionID); err != nil {
-		return fmt.Errorf("create subdivision: %w", err)
-	}
-	if err := tx.QueryRow(ctx, `INSERT INTO lmsapp.users(organization_id,subdivision_id,last_name,first_name,role,status,position,email) VALUES($1,$2,$3,$4,'super_admin','active','Administrator',$5) RETURNING id`, organizationID, subdivisionID, in.adminLastName, in.adminFirstName, in.adminEmail).Scan(&userID); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO lmsapp.users(organization_id,last_name,first_name,role,status,position,email) VALUES($1,$2,$3,'super_admin','active','Administrator',$4) RETURNING id`, organizationID, in.adminLastName, in.adminFirstName, in.adminEmail).Scan(&userID); err != nil {
 		return fmt.Errorf("create admin: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO lmsapp.auth_details(user_id,login,password_hash) VALUES($1,$2,$3)`, userID, in.adminEmail, string(passwordHash)); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO lmsapp.auth_details(user_id,login,password_hash,must_change_password) VALUES($1,$2,$3,true)`, userID, in.adminEmail, string(passwordHash)); err != nil {
 		return fmt.Errorf("create credentials: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

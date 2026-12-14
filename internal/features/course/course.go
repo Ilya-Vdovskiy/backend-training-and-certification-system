@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
+
 	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
 	server "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/transport/http/server"
 	core_postgres_pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool"
@@ -38,71 +40,137 @@ type Module struct {
 }
 
 type Course struct {
-	ID          uuid.UUID `json:"id"`
-	Title       string    `json:"title"`
-	Description *string   `json:"description,omitempty"`
-	Category    string    `json:"category"`
-	Status      string    `json:"status"`
-	Duration    *int      `json:"duration,omitempty"`
-	Modules     []Module  `json:"modules,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	PublishedByName *string     `json:"published_by_name"`
+	PublishedAt     *time.Time  `json:"published_at"`
+	PublishedBy     *uuid.UUID  `json:"published_by"`
+	SubdivisionIDs  []uuid.UUID `json:"subdivision_ids"`
+	ID              uuid.UUID   `json:"id"`
+	Title           string      `json:"title"`
+	Description     *string     `json:"description,omitempty"`
+	Category        string      `json:"category"`
+	Status          string      `json:"status"`
+	Duration        *int        `json:"duration,omitempty"`
+	Modules         []Module    `json:"modules,omitempty"`
+	CreatedAt       time.Time   `json:"created_at"`
+	UpdatedAt       time.Time   `json:"updated_at"`
 }
 
 type Input struct {
-	Title       string   `json:"title"`
-	Description *string  `json:"description"`
-	Category    string   `json:"category"`
-	Duration    *int     `json:"duration"`
-	Modules     []Module `json:"modules"`
+	SubdivisionIDs []uuid.UUID `json:"subdivision_ids"`
+	Title          string      `json:"title"`
+	Description    *string     `json:"description"`
+	Category       string      `json:"category"`
+	Duration       *int        `json:"duration"`
+	Modules        []Module    `json:"modules"`
 }
 
 func (v Input) Validate() error {
+	if !resourcescope.ValidIDs(v.SubdivisionIDs) {
+		return fmt.Errorf("invalid subdivision_ids: %w", errInvalid)
+	}
 	if n := utf8.RuneCountInString(strings.TrimSpace(v.Title)); n == 0 || n > 100 {
 		return fmt.Errorf("title must contain 1 to 100 characters: %w", errInvalid)
 	}
 	if v.Category != "mandatory" && v.Category != "urgent" && v.Category != "additional" {
 		return fmt.Errorf("unsupported category: %w", errInvalid)
 	}
-	if v.Duration != nil && *v.Duration <= 0 {
-		return fmt.Errorf("duration must be positive: %w", errInvalid)
+	if v.Duration != nil && (*v.Duration <= 0 || *v.Duration > 2147483647) {
+		return fmt.Errorf("duration must be 1..2147483647: %w", errInvalid)
 	}
 	seenModules := map[int]bool{}
+	moduleIDs := map[uuid.UUID]bool{}
 	for _, m := range v.Modules {
 		if m.ID != uuid.Nil {
-			return fmt.Errorf("module IDs are server assigned: %w", errInvalid)
+			if moduleIDs[m.ID] {
+				return fmt.Errorf("duplicate module ID: %w", errInvalid)
+			}
+			moduleIDs[m.ID] = true
 		}
 		if n := utf8.RuneCountInString(strings.TrimSpace(m.Title)); n == 0 || n > 50 {
 			return fmt.Errorf("module title must contain 1 to 50 characters: %w", errInvalid)
 		}
-		if m.Position <= 0 || seenModules[m.Position] {
+		if m.Position <= 0 || m.Position > 2147483647 || seenModules[m.Position] {
 			return fmt.Errorf("module positions must be unique and positive: %w", errInvalid)
 		}
 		seenModules[m.Position] = true
-		seenBlocks := map[int]bool{}
-		for _, b := range m.Blocks {
-			if b.ID != uuid.Nil {
-				return fmt.Errorf("block IDs are server assigned: %w", errInvalid)
-			}
-			if b.Position <= 0 || seenBlocks[b.Position] {
-				return fmt.Errorf("block positions must be unique and positive: %w", errInvalid)
-			}
-			seenBlocks[b.Position] = true
-			if !validBlockType(b.Type) {
-				return fmt.Errorf("unsupported block type: %w", errInvalid)
-			}
-			if (b.Type == "video" || b.Type == "image" || b.Type == "file") && b.MediaAssetID == nil {
-				return fmt.Errorf("media_asset_id required for media block: %w", errInvalid)
-			}
-			var content map[string]any
-			if err := json.Unmarshal(b.Content, &content); err != nil || len(content) == 0 {
-				return fmt.Errorf("content must be a nonempty object: %w", errInvalid)
-			}
+		if err := ValidateBlocks(m.Blocks); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
+// ValidateBlocks validates ordered lesson content for courses and knowledge materials.
+func ValidateBlocks(blocks []Block) error {
+	positions := map[int]bool{}
+	ids := map[uuid.UUID]bool{}
+	for _, block := range blocks {
+		if block.ID != uuid.Nil {
+			if ids[block.ID] {
+				return fmt.Errorf("duplicate block ID: %w", errInvalid)
+			}
+			ids[block.ID] = true
+		}
+		if block.Position <= 0 || block.Position > 2147483647 || positions[block.Position] {
+			return fmt.Errorf("block positions must be unique and positive: %w", errInvalid)
+		}
+		positions[block.Position] = true
+		if !validBlockType(block.Type) {
+			return fmt.Errorf("unsupported block type: %w", errInvalid)
+		}
+		if (block.Type == "video" || block.Type == "image" || block.Type == "file") && block.MediaAssetID == nil {
+			return fmt.Errorf("media_asset_id required for media block: %w", errInvalid)
+		}
+		if block.MediaAssetID != nil && *block.MediaAssetID == uuid.Nil {
+			return fmt.Errorf("invalid media_asset_id: %w", errInvalid)
+		}
+		var content map[string]any
+		if err := json.Unmarshal(block.Content, &content); err != nil || len(content) == 0 {
+			return fmt.Errorf("content must be a nonempty object: %w", errInvalid)
+		}
+		if err := validateBlockContent(block.Type, content); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Validate known fields without discarding extension fields imported from older
+// courses. Legacy body/description/steps remain readable during migration.
+func validateBlockContent(kind string, content map[string]any) error {
+	text := func(value any) bool { s, ok := value.(string); return ok && strings.TrimSpace(s) != "" }
+	switch kind {
+	case "text", "quote", "warning":
+		if !text(content["text"]) && !text(content["body"]) && !text(content["description"]) {
+			return fmt.Errorf("text content is required: %w", errInvalid)
+		}
+	case "list", "checklist":
+		raw := content["items"]
+		if raw == nil {
+			raw = content["steps"]
+		}
+		items, ok := raw.([]any)
+		if !ok || len(items) == 0 {
+			return fmt.Errorf("list requires at least one item: %w", errInvalid)
+		}
+		for _, item := range items {
+			if text(item) {
+				continue
+			}
+			object, ok := item.(map[string]any)
+			if !ok || !text(object["text"]) && !text(object["label"]) {
+				return fmt.Errorf("list item text is required: %w", errInvalid)
+			}
+		}
+	case "image", "video", "file":
+		if caption, ok := content["caption"]; ok && caption != nil {
+			if _, ok := caption.(string); !ok {
+				return fmt.Errorf("caption must be text: %w", errInvalid)
+			}
+		}
+	}
+	return nil
+}
 func validBlockType(s string) bool {
 	switch s {
 	case "text", "video", "image", "file", "list", "checklist", "quote", "warning", "recipe":
@@ -123,7 +191,8 @@ func (h *Handler) Routes() []server.Route {
 		{Method: http.MethodPost, Path: "/admin/courses", Handler: h.create},
 		{Method: http.MethodGet, Path: "/admin/courses/{id}", Handler: h.get},
 		{Method: http.MethodPut, Path: "/admin/courses/{id}", Handler: h.update},
-		{Method: http.MethodDelete, Path: "/admin/courses/{id}", Handler: h.archive},
+		{Method: http.MethodDelete, Path: "/admin/courses/{id}", Handler: h.delete},
+		{Method: http.MethodPost, Path: "/admin/courses/{id}/restore", Handler: h.restore},
 		{Method: http.MethodPost, Path: "/admin/courses/{id}/publish", Handler: h.publish},
 		{Method: http.MethodPost, Path: "/admin/courses/{id}/archive", Handler: h.archive},
 	}
@@ -135,7 +204,7 @@ func principal(w http.ResponseWriter, r *http.Request) (coreauth.Principal, bool
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return p, false
 	}
-	if !coreauth.CanManage(p.Role) {
+	if p.Role != "owner" && p.Role != "admin" {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return p, false
 	}
@@ -186,6 +255,14 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"message": msg})
 }
 func respondDB(w http.ResponseWriter, err error) {
+	if errors.Is(err, resourcescope.ErrForbidden) {
+		writeError(w, 403, "resource outside permitted subdivisions")
+		return
+	}
+	if errors.Is(err, resourcescope.ErrInvalid) {
+		writeError(w, 400, "invalid subdivision_ids")
+		return
+	}
 	if errors.Is(err, core_postgres_pool.ErrNoRows) {
 		writeError(w, 404, "course not found")
 		return

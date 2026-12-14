@@ -3,9 +3,10 @@ package core_logger
 import (
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
-	"time"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -18,7 +19,7 @@ var key = loggerContextKey{}
 type Logger struct {
 	*zap.Logger
 
-	file *os.File
+	file io.Closer
 }
 
 func NewLogger(config Config) (*Logger, error) {
@@ -28,39 +29,54 @@ func NewLogger(config Config) (*Logger, error) {
 		return nil, fmt.Errorf("unmarshal log level: %w", err)
 	}
 
-	if err := os.MkdirAll(config.Folder, 0755); err != nil {
-		return nil, fmt.Errorf("mkdir log folder: %w", err)
+	if config.Output == "" {
+		config.Output = "both"
 	}
-
-	timestamp := time.Now().UTC().Format("2006-01-02T15-04-05.00000")
-
-	logFilePath := filepath.Join(
-		config.Folder,
-		fmt.Sprintf("%s.log", timestamp),
-	)
-
-	logFile, err := os.OpenFile(logFilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
-
-	if err != nil {
-		return nil, fmt.Errorf("open log file: %w", err)
+	if config.Format == "" {
+		config.Format = "console"
 	}
+	if config.MaxFileBytes == 0 {
+		config.MaxFileBytes = 10 << 20
+	}
+	if config.BackupFiles == 0 {
+		config.BackupFiles = 5
+	}
+	var sink io.Closer
+	outputs := []zapcore.Core{}
 
 	zapConfig := zap.NewDevelopmentEncoderConfig()
 	zapConfig.EncodeTime = zapcore.TimeEncoderOfLayout("2006-01-02T15:04:05.00000")
 
-	zapEncoder := zapcore.NewConsoleEncoder(zapConfig)
-
-	core := zapcore.NewTee(
-		zapcore.NewCore(zapEncoder, zapcore.AddSync(os.Stdout), zapLvl),
-		zapcore.NewCore(zapEncoder, zapcore.AddSync(logFile), zapLvl),
-	)
+	var encoder zapcore.Encoder = zapcore.NewConsoleEncoder(zapConfig)
+	if config.Format == "json" {
+		zapConfig = zap.NewProductionEncoderConfig()
+		zapConfig.EncodeTime = zapcore.ISO8601TimeEncoder
+		encoder = zapcore.NewJSONEncoder(zapConfig)
+	}
+	if config.Output == "both" || config.Output == "stdout" {
+		outputs = append(outputs, zapcore.NewCore(encoder.Clone(), zapcore.AddSync(os.Stdout), zapLvl))
+	}
+	if config.Output == "both" || config.Output == "file" {
+		if err := os.MkdirAll(config.Folder, 0700); err != nil {
+			return nil, fmt.Errorf("mkdir log folder: %w", err)
+		}
+		writer, err := newRotatingWriter(filepath.Join(config.Folder, "application.log"), config.MaxFileBytes, config.BackupFiles)
+		if err != nil {
+			return nil, err
+		}
+		sink = writer
+		outputs = append(outputs, zapcore.NewCore(encoder.Clone(), zapcore.AddSync(writer), zapLvl))
+	}
+	core := zapcore.NewTee(outputs...)
 
 	zapLogger := zap.New(core, zap.AddCaller())
 
-	return &Logger{
+	log := &Logger{
 		Logger: zapLogger,
-		file:   logFile,
-	}, nil
+		file:   sink,
+	}
+	slog.SetDefault(slog.New(&slogBridge{logger: zapLogger}))
+	return log, nil
 }
 
 func (l *Logger) With(filed ...zap.Field) *Logger {
@@ -72,6 +88,9 @@ func (l *Logger) With(filed ...zap.Field) *Logger {
 
 func (l *Logger) Close() {
 	_ = l.Logger.Sync()
+	if l.file == nil {
+		return
+	}
 	if err := l.file.Close(); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to close application logger: %v\n", err)
 	}

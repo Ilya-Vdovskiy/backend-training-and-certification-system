@@ -1,0 +1,2205 @@
+openapi: 3.1.0
+info:
+  title: Venue Training Employee API
+  version: 1.2.0
+  description: Employee learning and scoped manual reviews. Shared /auth/login, /auth/me, /auth/change-password,
+    /auth/logout contracts are in openapi.yaml. Browser auth uses HttpOnly cookie and CSRF; bearer API clients remain
+    supported.
+servers:
+- url: /api/v1
+security:
+- bearerAuth: []
+- cookieAuth: []
+paths:
+  /employee/dashboard:
+    get:
+      operationId: employeeDashboard
+      tags:
+      - Employee
+      description: Employee only; own organization, active subdivision and effective resource access.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dashboard'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /employee/courses:
+    get:
+      operationId: employeeCourses
+      tags:
+      - Employee
+      description: Employee only; own organization, active subdivision and effective resource access.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoursePage'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - &id003
+        name: page
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 50000
+          default: 1
+      - &id004
+        name: page_size
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      - &id005
+        name: q
+        in: query
+        schema:
+          type: string
+          maxLength: 100
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - all
+          - not_started
+          - in_progress
+          - completed
+      - name: category
+        in: query
+        schema:
+          type: string
+          enum:
+          - mandatory
+          - urgent
+          - additional
+  /employee/courses/{id}:
+    get:
+      operationId: employeeCourse
+      tags:
+      - Employee
+      description: Employee only; own organization, active subdivision and effective resource access.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseDetail'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: &id001
+          type: string
+          format: uuid
+  /employee/courses/{id}/start:
+    post:
+      operationId: employeeStartCourse
+      tags:
+      - Employee
+      description: Employee only; own organization, active subdivision and effective resource access.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseDetail'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - &id002
+        name: X-CSRF-Guard
+        in: header
+        required: false
+        description: Required with cookie authentication, value 1; trusted Origin required.
+        schema:
+          type: string
+          const: '1'
+  /employee/courses/{id}/blocks/{block_id}/complete:
+    post:
+      operationId: employeeCompleteBlock
+      tags:
+      - Employee
+      description: Idempotent block completion. Server calculates module/course progress, including linked tests;
+        client percentages are not used.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseDetail'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - name: block_id
+        in: path
+        required: true
+        schema: *id001
+      - *id002
+  /employee/exams:
+    get:
+      operationId: employeeExams
+      tags:
+      - Employee
+      description: Employee only; own organization, active subdivision and effective resource access.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamPage'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id003
+      - *id004
+      - *id005
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - all
+          - available
+          - in_progress
+          - passed
+          - failed
+          - pending_review
+      - name: course_id
+        in: query
+        schema: *id001
+  /employee/exams/{id}:
+    get:
+      operationId: employeeExam
+      tags:
+      - Employee
+      description: Employee only; own organization, active subdivision and effective resource access.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Exam'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+  /employee/exams/{id}/attempts:
+    post:
+      operationId: employeeStartAttempt
+      tags:
+      - Employee
+      description: 201 creates an immutable snapshot and server deadline. 200 resumes an existing attempt. Linked
+        tests require completed course materials. Passed/pending-review tests and exhausted limits reject new attempts.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attempt'
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attempt'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - *id002
+  /employee/attempts/{id}:
+    get:
+      operationId: employeeAttempt
+      tags:
+      - Employee
+      description: Own attempt only. Server finalizes expired attempts. Correct options, explanations and grades
+        are omitted until passed/failed; cancelled attempts never reveal answer keys.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attempt'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+  /employee/attempts/{id}/answers:
+    put:
+      operationId: employeeSaveAnswers
+      tags:
+      - Employee
+      description: Replaces the complete answer draft. Unknown/duplicate questions, foreign options, duplicate options,
+        grading fields and invalid text are rejected. Server time is authoritative; late writes cannot change a
+        finalized attempt.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attempt'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveAnswers'
+  /employee/attempts/{id}/submit:
+    post:
+      operationId: employeeSubmitAttempt
+      tags:
+      - Employee
+      description: Grades saved answers; no client score is accepted. Choice questions require an exact answer set.
+        Free text produces pending_review until a scoped reviewer assigns points.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attempt'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - *id002
+  /employee/results:
+    get:
+      operationId: employeeResults
+      tags:
+      - Employee
+      description: Employee only; own organization, active subdivision and effective resource access.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttemptPage'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id003
+      - *id004
+  /employee/collections:
+    get:
+      operationId: employeeCollections
+      tags:
+      - Employee
+      description: Employees can read current materials from active collections in their subdivision scope.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CollectionPage'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id003
+      - *id004
+      - *id005
+  /employee/collections/{id}:
+    get:
+      operationId: employeeCollection
+      tags:
+      - Employee
+      description: Employees can read current materials from active collections in their subdivision scope.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Collection'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+  /employee/collections/{id}/items:
+    get:
+      operationId: employeeMaterials
+      tags:
+      - Employee
+      description: Employees can read current materials from active collections in their subdivision scope.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaterialPage'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - *id003
+      - *id004
+      - *id005
+  /employee/collections/{id}/items/{item_id}:
+    get:
+      operationId: employeeMaterial
+      tags:
+      - Employee
+      description: Employees can read current materials from active collections in their subdivision scope.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Material'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - name: item_id
+        in: path
+        required: true
+        schema: *id001
+  /employee/profile:
+    get:
+      operationId: employeeProfile
+      tags:
+      - Employee
+      description: Employee only; own organization, active subdivision and effective resource access.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      operationId: employeeUpdateContacts
+      tags:
+      - Employee
+      description: Only phone/Telegram/WhatsApp/VK. Omitted values are preserved and null clears a contact. Contact updates preserve the current session. A client requests another sign-in only when requires_reauth is explicitly true.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfilePatch'
+  /employee/notifications:
+    get:
+      operationId: employeeNotifications
+      tags:
+      - Employee
+      description: Employee only; own organization, active subdivision and effective resource access.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPage'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id003
+      - *id004
+      - name: unread
+        in: query
+        schema:
+          type: string
+          enum:
+          - 'true'
+          - 'false'
+  /employee/notifications/{id}/read:
+    post:
+      operationId: employeeReadNotification
+      tags:
+      - Employee
+      description: Employee only; own organization, active subdivision and effective resource access.
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: &id006
+          type: string
+      - *id002
+  /employee/notifications/read-all:
+    post:
+      operationId: employeeReadAllNotifications
+      tags:
+      - Employee
+      description: Employee only; own organization, active subdivision and effective resource access.
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id002
+  /employee/media/{id}/content:
+    get:
+      operationId: employeeMedia
+      tags:
+      - Employee
+      description: Only a stored file referenced by an assigned course or an accessible knowledge material, with
+        compatible media subdivision scope. Supports range requests; never cached.
+      responses:
+        '200':
+          description: Protected file
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '206':
+          description: File range
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+  /admin/learning/reviews:
+    get:
+      operationId: learningReviewQueue
+      tags:
+      - Learning review
+      description: Owner/admin within current employee subdivision scope.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewPage'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: offset
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          default: 0
+  /admin/learning/attempts/{id}:
+    get:
+      operationId: learningReview
+      tags:
+      - Learning review
+      description: Owner/admin within current employee subdivision scope.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attempt'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+  /admin/learning/attempts/{id}/grade:
+    post:
+      operationId: learningGrade
+      tags:
+      - Learning review
+      description: Owner/admin in employee scope. Provide exactly one score (0..question.points) for every free-text
+        question, no choice questions. Finalizes once; repeated grading is 409. Reviewer/time are retained.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attempt'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: State conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Grades'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-lms_session
+      description: Local HTTP uses lms_session with AUTH_COOKIE_SECURE=false.
+  schemas:
+    Option:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - option_text
+      - position
+      properties:
+        id: *id001
+        option_text: *id006
+        position: &id007
+          type: integer
+        is_correct: &id010
+          type: boolean
+    Question:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - type
+      - question_text
+      - position
+      - points
+      - options
+      properties:
+        id: *id001
+        type:
+          type: string
+          enum:
+          - single_choice
+          - multiple_choice
+          - free_text
+        question_text: *id006
+        position: *id007
+        points: *id007
+        explanation: *id006
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/Option'
+    AnswerInput:
+      type: object
+      additionalProperties: false
+      required:
+      - question_id
+      properties:
+        question_id: *id001
+        selected_option_ids: &id008
+          type: array
+          items: *id001
+        text_answer: &id009
+          type: string
+          maxLength: 10000
+    Answer:
+      type: object
+      additionalProperties: false
+      required:
+      - question_id
+      - selected_option_ids
+      - text_answer
+      properties:
+        question_id: *id001
+        selected_option_ids: *id008
+        text_answer: *id009
+        is_correct: *id010
+        points_awarded: *id007
+    Attempt:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - exam_id
+      - status
+      - questions
+      - answers
+      - server_time
+      properties:
+        id: *id001
+        exam_id: *id001
+        course_id:
+          anyOf:
+          - *id001
+          - type: 'null'
+        title: *id006
+        status:
+          type: string
+          enum:
+          - in_progress
+          - pending_review
+          - passed
+          - failed
+          - cancelled
+        attempt_number: *id007
+        started_at: &id011
+          type: string
+          format: date-time
+        deadline_at:
+          anyOf:
+          - *id011
+          - type: 'null'
+        server_time: *id011
+        finished_at:
+          anyOf:
+          - *id011
+          - type: 'null'
+        score_points:
+          anyOf:
+          - *id007
+          - type: 'null'
+        score_percent:
+          anyOf:
+          - *id007
+          - type: 'null'
+        passing_score_percent: *id007
+        max_points: *id007
+        answers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Answer'
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Question'
+        reviewed_at:
+          anyOf:
+          - *id011
+          - type: 'null'
+        reviewer_id:
+          anyOf:
+          - *id001
+          - type: 'null'
+        timed_out: *id010
+        user_id: *id001
+        employee_name: *id006
+        exam_title: *id006
+        submitted_at:
+          anyOf:
+          - *id011
+          - type: 'null'
+    Course:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - title
+      - description
+      - category
+      - duration
+      - progress_percent
+      - progress_status
+      - due_at
+      - completed_at
+      - completed_blocks
+      - total_blocks
+      - next_block_id
+      - linked_exam_ids
+      - completed_exams
+      - total_exams
+      - materials_completed
+      properties:
+        id: *id001
+        title: *id006
+        description: &id012
+          anyOf:
+          - *id006
+          - type: 'null'
+        category: &id013
+          type: string
+          enum:
+          - mandatory
+          - urgent
+          - additional
+        duration: &id014
+          anyOf:
+          - *id007
+          - type: 'null'
+        progress_percent: *id007
+        progress_status: &id015
+          type: string
+          enum:
+          - not_started
+          - in_progress
+          - completed
+        due_at: &id016
+          anyOf:
+          - *id011
+          - type: 'null'
+        completed_at: &id017
+          anyOf:
+          - *id011
+          - type: 'null'
+        completed_blocks: *id007
+        total_blocks: *id007
+        next_block_id: &id018
+          anyOf:
+          - *id001
+          - type: 'null'
+        linked_exam_ids: &id019
+          type: array
+          items: *id001
+        completed_exams: *id007
+        total_exams: *id007
+        materials_completed: *id010
+    Block:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - type
+      - position
+      - content
+      - media_asset_id
+      - media_url
+      - completed
+      properties:
+        id: *id001
+        type: *id006
+        position: *id007
+        content:
+          type: object
+          additionalProperties: true
+        media_asset_id:
+          anyOf:
+          - *id001
+          - type: 'null'
+        media_url:
+          anyOf:
+          - *id006
+          - type: 'null'
+        completed: *id010
+    Module:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - title
+      - description
+      - position
+      - progress_status
+      - progress_percent
+      - blocks
+      properties:
+        id: *id001
+        title: *id006
+        description:
+          anyOf:
+          - *id006
+          - type: 'null'
+        position: *id007
+        progress_status: *id006
+        progress_percent: *id007
+        blocks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Block'
+    CourseDetail:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - title
+      - description
+      - category
+      - duration
+      - progress_percent
+      - progress_status
+      - due_at
+      - completed_at
+      - completed_blocks
+      - total_blocks
+      - next_block_id
+      - linked_exam_ids
+      - completed_exams
+      - total_exams
+      - materials_completed
+      - modules
+      properties:
+        id: *id001
+        title: *id006
+        description: *id012
+        category: *id013
+        duration: *id014
+        progress_percent: *id007
+        progress_status: *id015
+        due_at: *id016
+        completed_at: *id017
+        completed_blocks: *id007
+        total_blocks: *id007
+        next_block_id: *id018
+        linked_exam_ids: *id019
+        completed_exams: *id007
+        total_exams: *id007
+        materials_completed: *id010
+        modules:
+          type: array
+          items:
+            $ref: '#/components/schemas/Module'
+    Exam:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - title
+      - description
+      - course_id
+      - course_title
+      - question_count
+      - passing_score_percent
+      - max_attempts
+      - time_limit_minutes
+      - attempts_used
+      - remaining_attempts
+      - best_score
+      - latest_status
+      - latest_attempt_id
+      - active_attempt_id
+      - can_start
+      - locked_reason
+      - due_at
+      properties:
+        id: *id001
+        title: *id006
+        description:
+          anyOf:
+          - *id006
+          - type: 'null'
+        course_id:
+          anyOf:
+          - *id001
+          - type: 'null'
+        course_title:
+          anyOf:
+          - *id006
+          - type: 'null'
+        question_count: *id007
+        passing_score_percent: *id007
+        max_attempts:
+          anyOf:
+          - *id007
+          - type: 'null'
+        time_limit_minutes:
+          anyOf:
+          - *id007
+          - type: 'null'
+        attempts_used: *id007
+        remaining_attempts:
+          anyOf:
+          - *id007
+          - type: 'null'
+        best_score:
+          anyOf:
+          - *id007
+          - type: 'null'
+        latest_status:
+          anyOf:
+          - *id006
+          - type: 'null'
+        latest_attempt_id:
+          anyOf:
+          - *id001
+          - type: 'null'
+        active_attempt_id:
+          anyOf:
+          - *id001
+          - type: 'null'
+        can_start: *id010
+        locked_reason:
+          anyOf:
+          - *id006
+          - type: 'null'
+        due_at:
+          anyOf:
+          - *id011
+          - type: 'null'
+    Collection:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - title
+      - subtitle
+      - item_count
+      properties:
+        id: *id001
+        title: *id006
+        subtitle:
+          anyOf:
+          - *id006
+          - type: 'null'
+        item_count: *id007
+    Material:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - collection_id
+      - type
+      - name
+      - description
+      - instructions
+      - content
+      - position
+      properties:
+        id: *id001
+        collection_id: *id001
+        type: {type: string, enum: [recipe, service, information]}
+        name: *id006
+        description:
+          anyOf:
+          - *id006
+          - type: 'null'
+        instructions:
+          anyOf:
+          - *id006
+          - type: 'null'
+        content:
+          oneOf:
+          - type: object
+            additionalProperties: true
+            properties:
+              blocks:
+                type: array
+                items:
+                  type: object
+                  required: [type, position, content]
+                  properties:
+                    id: *id001
+                    type: *id006
+                    position: *id007
+                    content: {type: object}
+                    media_asset_id: *id001
+                    media_url:
+                      type: string
+                      description: Employee URL for a file in the employee's scope.
+          - type: array
+            items: {}
+        position: *id007
+    Notification:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - type
+      - title
+      - body
+      - resource_id
+      - content_type
+      - created_at
+      - read_at
+      properties:
+        id: *id006
+        type:
+          type: string
+          enum:
+          - assignment
+          - due
+          - result
+        title: *id006
+        body: *id006
+        resource_id: *id001
+        content_type:
+          type: string
+          enum:
+          - course
+          - exam
+          - attempt
+        created_at: *id011
+        read_at:
+          anyOf:
+          - *id011
+          - type: 'null'
+    Profile:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - organization_id
+      - organization_name
+      - subdivision_id
+      - subdivision_name
+      - first_name
+      - last_name
+      - email
+      - status
+      properties:
+        id: *id001
+        organization_id: *id001
+        organization_name: *id006
+        subdivision_id: *id001
+        subdivision_name: *id006
+        first_name: *id006
+        last_name: *id006
+        middle_name:
+          anyOf:
+          - *id006
+          - type: 'null'
+        position: *id006
+        email: *id006
+        phone_number:
+          anyOf:
+          - *id006
+          - type: 'null'
+        telegram:
+          anyOf:
+          - *id006
+          - type: 'null'
+        whatsapp:
+          anyOf:
+          - *id006
+          - type: 'null'
+        vk:
+          anyOf:
+          - *id006
+          - type: 'null'
+        hired_at:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+        status:
+          type: string
+          enum:
+          - active
+          - training
+        requires_reauth: *id010
+        avatar_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+    Dashboard:
+      type: object
+      additionalProperties: false
+      required:
+      - assigned_courses
+      - completed_courses
+      - in_progress_courses
+      - assigned_exams
+      - passed_exams
+      - overdue_trainings
+      - average_score
+      - unread_notifications
+      - continue_course
+      properties:
+        assigned_courses: *id007
+        completed_courses: *id007
+        in_progress_courses: *id007
+        assigned_exams: *id007
+        passed_exams: *id007
+        overdue_trainings: *id007
+        average_score: *id007
+        unread_notifications: *id007
+        continue_course:
+          anyOf:
+          - $ref: '#/components/schemas/Course'
+          - type: 'null'
+    SaveAnswers:
+      type: object
+      additionalProperties: false
+      required:
+      - answers
+      properties:
+        answers:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnswerInput'
+    ProfilePatch:
+      type: object
+      additionalProperties: false
+      required: []
+      properties:
+        phone_number:
+          anyOf:
+          - type: string
+            pattern: ^\+[1-9][0-9]{7,14}$
+          - type: 'null'
+        telegram:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 255
+          - type: 'null'
+        whatsapp:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 255
+          - type: 'null'
+        vk:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 255
+          - type: 'null'
+    Grades:
+      type: object
+      additionalProperties: false
+      required:
+      - scores
+      properties:
+        scores:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - question_id
+            - points_awarded
+            properties:
+              question_id: *id001
+              points_awarded:
+                type: integer
+                minimum: 0
+                maximum: 2147483647
+    ReviewPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - total
+      - limit
+      - offset
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Attempt'
+        total: *id007
+        limit: *id007
+        offset: *id007
+    CoursePage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - total
+      - page
+      - page_size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Course'
+        total: *id007
+        page: *id007
+        page_size: *id007
+    ExamPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - total
+      - page
+      - page_size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Exam'
+        total: *id007
+        page: *id007
+        page_size: *id007
+    CollectionPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - total
+      - page
+      - page_size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Collection'
+        total: *id007
+        page: *id007
+        page_size: *id007
+    MaterialPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - total
+      - page
+      - page_size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Material'
+        total: *id007
+        page: *id007
+        page_size: *id007
+    AttemptPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - total
+      - page
+      - page_size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Attempt'
+        total: *id007
+        page: *id007
+        page_size: *id007
+    NotificationPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - total
+      - page
+      - page_size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notification'
+        total: *id007
+        page: *id007
+        page_size: *id007
+    Error:
+      type: object
+      additionalProperties: false
+      required: []
+      properties:
+        message: *id006
+        error:
+          type: string

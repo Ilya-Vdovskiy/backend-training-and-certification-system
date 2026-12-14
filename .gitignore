@@ -1,2 +1,10 @@
 .env
 out/
+web/node_modules/
+web/dist/
+.taste-skill/inspect*/
+deploy/secrets/
+deploy/.env.production
+deploy/*.env
+__pycache__/
+*.pyc

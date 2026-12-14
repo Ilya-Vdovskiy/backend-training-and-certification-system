@@ -1,0 +1,10 @@
+[Unit]
+Description=Encrypted LMS database and media backup
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/lms
+ExecStart=/usr/bin/python3 /opt/lms/scripts/production.py --env-file /opt/lms/deploy/.env.production backup
+TimeoutStartSec=3h

@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+!.env.example
+out
+web/node_modules
+web/dist
+deploy/secrets
+deploy/.env.production
+deploy/*.env
+.taste-skill
+.aws
+.codex
+.agents
+__pycache__
+*.pyc

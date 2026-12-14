@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:18.1-bookworm
+    image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
     container_name: training-system-env-postgres
     environment:
       - POSTGRES_USER=${POSTGRES_USER}
@@ -8,16 +8,28 @@ services:
       - POSTGRES_DB=${POSTGRES_DB}
     volumes:
       - ${PROJECT_ROOT}/out/pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
     restart: always
 
   postgres-migrate:
     image: migrate/migrate:v4.19.1
+    depends_on:
+      postgres:
+        condition: service_healthy
     volumes:
       - ${PROJECT_ROOT}/migrations:/migrations
 
   port-forwarder:
     image: alpine/socat:1.8.0.3
     container_name: training-system-port-forwarder
+    depends_on:
+      postgres:
+        condition: service_healthy
     command: tcp-listen:5432,fork,reuseaddr tcp-connect:postgres:5432
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"

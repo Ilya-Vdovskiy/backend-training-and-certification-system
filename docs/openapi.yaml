@@ -1,40 +1,47 @@
 openapi: 3.1.0
-info:
-  title: Venue Training Admin API
-  version: 1.0.0
-  description: Админский API системы обучения для общественных заведений.
+info: {title: Venue Training API, version: 1.2.0, description: API платформы и организации. super_admin управляет платформой;
+    owner — одной организацией; admin — назначенными подразделениями; employee — своим обучением.}
 servers:
-  - url: /api/v1
+- {url: /api/v1}
 security:
-  - bearerAuth: []
+- bearerAuth: []
+- cookieAuth: []
 tags:
-  - name: Auth
-  - name: Organizations
-  - name: Subdivisions
-  - name: Users
-  - name: Media
-  - name: Knowledge
-  - name: Courses
-  - name: Exams
-  - name: Assignments
-  - name: Analytics
-  - name: Settings
+- {name: Platform}
+- {name: Auth}
+- {name: Organizations}
+- {name: Subdivisions}
+- {name: Users}
+- {name: Media}
+- {name: Knowledge}
+- {name: Courses}
+- {name: Exams}
+- {name: Assignments}
+- {name: Analytics}
+- {name: Settings}
 paths:
   /healthz:
     get:
       operationId: health
       security: []
-      responses: { '204': { description: Process is alive } }
+      responses:
+        '204': {description: Process is alive}
   /readyz:
     get:
       operationId: readiness
       security: []
-      responses: { '204': { description: Database is reachable }, '503': { description: Unavailable } }
+      responses:
+        '204': {description: Database is reachable}
+        '503': {description: Unavailable}
   /auth/login:
     post:
-      tags: [Auth]
+      tags:
+      - Auth
       operationId: login
       security: []
+      description: Browser calls with a trusted Origin and X-CSRF-Guard receive an HttpOnly SameSite=Lax session cookie and no bearer token. API clients without browser headers receive a bearer token and no cookie.
+      parameters:
+      - {$ref: '#/components/parameters/CSRFGuard'}
       requestBody:
         required: true
         content:
@@ -42,39 +49,57 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [login, password]
+              required:
+              - login
+              - password
               properties:
-                login: { type: string, minLength: 3, maxLength: 100 }
-                password: { type: string }
+                login: {type: string, minLength: 3, maxLength: 100}
+                password: {type: string}
       responses:
         '200':
-          description: Access token
+          description: Browser session cookie or API bearer token
           content:
             application/json:
               schema:
-                type: object
-                required: [access_token, token_type, expires_in]
-                properties:
-                  access_token: { type: string }
-                  token_type: { type: string, const: Bearer }
-                  expires_in: { type: integer, description: Seconds until expiry }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '429': { $ref: '#/components/responses/RateLimited' }
+                oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [expires_in]
+                  properties:
+                    expires_in: {type: integer, description: Seconds until expiry}
+                - type: object
+                  additionalProperties: false
+                  required: [access_token, token_type, expires_in]
+                  properties:
+                    access_token: {type: string}
+                    token_type: {type: string, const: Bearer}
+                    expires_in: {type: integer, description: Seconds until expiry}
+          headers:
+            Set-Cookie:
+              description: Browser login sets the session cookie and clears any prior platform cookie.
+              schema: {type: string}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
   /auth/me:
     get:
-      tags: [Auth]
+      tags:
+      - Auth
       operationId: currentAdmin
       responses:
         '200':
-          description: Current administrator
+          description: Current authenticated user (including employee)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/CurrentAdmin' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+              schema: {$ref: '#/components/schemas/CurrentAdmin'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
   /auth/change-password:
     post:
-      tags: [Auth]
+      tags:
+      - Auth
       operationId: changePassword
+      parameters:
+      - {$ref: '#/components/parameters/CSRFGuard'}
       requestBody:
         required: true
         content:
@@ -82,983 +107,2526 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [current_password, new_password]
+              required:
+              - current_password
+              - new_password
               properties:
-                current_password: { type: string }
-                new_password: { type: string, minLength: 12, maxLength: 72 }
+                current_password: {type: string}
+                new_password: {type: string, minLength: 12, maxLength: 72}
       responses:
-        '204': { description: Password changed; previous token revoked }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+        '204': {description: Password changed; previous token revoked}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /auth/change-login:
+    post:
+      tags: [Auth]
+      operationId: changeLogin
+      description: Requires a direct session, a permanent password and the current password.
+      parameters:
+      - {$ref: '#/components/parameters/CSRFGuard'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, current_password]
+              properties:
+                login: {type: string, minLength: 3, maxLength: 100}
+                current_password: {type: string}
+      responses:
+        '204': {description: Login changed and all previous sessions revoked}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /auth/logout:
+    post:
+      tags:
+      - Auth
+      operationId: logout
+      security: []
+      description: Clears browser session and original platform cookies. Cookie callers require X-CSRF-Guard and a trusted Origin; bearer-only API clients may call without browser headers.
+      parameters:
+      - {$ref: '#/components/parameters/CSRFGuard'}
+      responses:
+        '204': {description: Browser cookies cleared}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /auth/return:
+    post:
+      tags:
+      - Auth
+      operationId: returnToPlatform
+      security: []
+      description: Validates the original HttpOnly superadmin platform cookie, restores it as the active session, and clears the platform cookie even when the delegated owner session is revoked or expired. Requires X-CSRF-Guard and trusted browser origin.
+      parameters:
+      - {$ref: '#/components/parameters/CSRFGuard'}
+      responses:
+        '204': {description: Original platform session restored}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /admin/organizations:
     get:
-      tags: [Organizations]
+      tags:
+      - Organizations
       operationId: listOrganizations
-      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      parameters:
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/Offset'}
       responses:
-        '200': { description: Organizations, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Organization' } } } } }
-    post:
-      tags: [Organizations]
-      operationId: createOrganization
-      description: super_admin only
-      requestBody: { $ref: '#/components/requestBodies/Organization' }
-      responses:
-        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Organization' } } } }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '200':
+          description: Organizations
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Organization'}
+      description: owner only; returns own organization as a single-item array. Organization comes from the current owner/admin session;
+        administrator scope is enforced server-side.
   /admin/organizations/{id}:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     get:
-      tags: [Organizations]
+      tags:
+      - Organizations
       operationId: getOrganization
       responses:
-        '200': { description: Organization, content: { application/json: { schema: { $ref: '#/components/schemas/Organization' } } } }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '200':
+          description: Organization
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organization'}
+        '404': {$ref: '#/components/responses/NotFound'}
+      description: owner only; id must equal the token organization. Organization comes from the current owner/admin session; administrator
+        scope is enforced server-side.
     patch:
-      tags: [Organizations]
+      tags:
+      - Organizations
       operationId: updateOrganization
-      requestBody: { $ref: '#/components/requestBodies/OrganizationPatch' }
+      requestBody: {$ref: '#/components/requestBodies/OrganizationPatch'}
       responses:
-        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Organization' } } } }
-        '409': { $ref: '#/components/responses/Conflict' }
-    delete:
-      tags: [Organizations]
-      operationId: deactivateOrganization
-      description: super_admin only; soft deactivation
-      responses:
-        '200': { description: Deactivated, content: { application/json: { schema: { $ref: '#/components/schemas/Organization' } } } }
-  /admin/organizations/{id}/activate:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
-    post:
-      tags: [Organizations]
-      operationId: activateOrganization
-      description: super_admin only
-      responses:
-        '200': { description: Activated, content: { application/json: { schema: { $ref: '#/components/schemas/Organization' } } } }
-  /admin/organizations/{id}/initial-admin:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
-    post:
-      tags: [Organizations]
-      operationId: createInitialOrganizationAdmin
-      description: super_admin only; creates the first tenant administrator and subdivision in one transaction.
-      requestBody: { $ref: '#/components/requestBodies/InitialAdmin' }
-      responses:
-        '201': { description: Initial administrator created, content: { application/json: { schema: { $ref: '#/components/schemas/InitialAdminResult' } } } }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organization'}
+        '409': {$ref: '#/components/responses/Conflict'}
+      description: owner only; id must equal the token organization. Organization comes from the current owner/admin session; administrator
+        scope is enforced server-side.
   /admin/subdivisions:
     get:
-      tags: [Subdivisions]
+      tags:
+      - Subdivisions
       operationId: listSubdivisions
-      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      parameters:
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/Offset'}
+      - {$ref: '#/components/parameters/ArchiveStatus'}
       responses:
-        '200': { description: Subdivisions, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Subdivision' } } } } }
+        '200':
+          description: Subdivisions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Subdivision'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+    post:
+      tags:
+      - Subdivisions
+      operationId: createSubdivision
+      description: owner only. Organization comes from the current session.
+      requestBody: {$ref: '#/components/requestBodies/Subdivision'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Subdivision'}
+  /admin/subdivisions/{id}/restore:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     post:
       tags: [Subdivisions]
-      operationId: createSubdivision
-      description: admin or super_admin
-      requestBody: { $ref: '#/components/requestBodies/Subdivision' }
+      operationId: restoreSubdivision
+      description: Owner only. Restores the department; an active department with the same name returns 409.
       responses:
-        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Subdivision' } } } }
+        '200':
+          description: Restored
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Subdivision'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/subdivisions/{id}:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     get:
-      tags: [Subdivisions]
+      tags:
+      - Subdivisions
       operationId: getSubdivision
       responses:
-        '200': { description: Subdivision, content: { application/json: { schema: { $ref: '#/components/schemas/Subdivision' } } } }
+        '200':
+          description: Subdivision
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Subdivision'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
     patch:
-      tags: [Subdivisions]
+      tags:
+      - Subdivisions
       operationId: updateSubdivision
-      description: admin or super_admin
-      requestBody: { $ref: '#/components/requestBodies/SubdivisionPatch' }
+      description: owner only. Organization comes from the current session.
+      requestBody: {$ref: '#/components/requestBodies/SubdivisionPatch'}
       responses:
-        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Subdivision' } } } }
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Subdivision'}
     delete:
-      tags: [Subdivisions]
+      tags:
+      - Subdivisions
       operationId: archiveSubdivision
-      description: admin or super_admin; conflicts if active users remain
-      responses: { '204': { description: Archived }, '409': { $ref: '#/components/responses/Conflict' } }
+      description: Owner only. Subdivisions with non-archived accounts or administrator grants require a destination in the same organization.
+      parameters:
+      - name: move_to
+        in: query
+        description: Active destination subdivision for the accounts based in the subdivision being archived.
+        schema: {$ref: '#/components/schemas/ID'}
+      responses:
+        '204': {description: Archived}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/users:
     get:
-      tags: [Users]
+      tags:
+      - Users
       operationId: listUsers
       parameters:
-        - { $ref: '#/components/parameters/Limit' }
-        - { $ref: '#/components/parameters/Offset' }
-        - { name: q, in: query, schema: { type: string, maxLength: 100 }, description: Search name, email, and position }
-        - { name: role, in: query, schema: { type: string, enum: [super_admin, admin, manager, employee] } }
-        - { name: status, in: query, schema: { type: string, enum: [active, training, vacation, blocked, archived] } }
-        - { name: subdivision_id, in: query, schema: { $ref: '#/components/schemas/ID' } }
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/Offset'}
+      - name: q
+        in: query
+        schema: {type: string, maxLength: 100}
+        description: Search name
+        email: null
+        and position: null
+      - name: role
+        in: query
+        schema:
+          type: string
+          enum:
+          - super_admin
+          - admin
+          - manager
+          - employee
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - active
+          - training
+          - vacation
+          - blocked
+          - archived
+      - name: subdivision_id
+        in: query
+        schema: {$ref: '#/components/schemas/ID'}
       responses:
-        '200': { description: Users, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/User' } } } } }
+        '200':
+          description: Users
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/User'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+    post:
+      tags:
+      - Users
+      operationId: createUser
+      requestBody: {$ref: '#/components/requestBodies/UserCreate'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+  /admin/users/{id}/restore:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     post:
       tags: [Users]
-      operationId: createUser
-      requestBody: { $ref: '#/components/requestBodies/UserCreate' }
+      operationId: restoreUser
+      description: Restores a subordinate as active; primary and managed subdivisions must be active. Owner restores administrators or employees; department administrator restores only employees in scope.
       responses:
-        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+        '200':
+          description: Restored
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/users/{id}:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     get:
-      tags: [Users]
+      tags:
+      - Users
       operationId: getUser
       responses:
-        '200': { description: User, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+        '200':
+          description: User
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
     patch:
-      tags: [Users]
+      tags:
+      - Users
       operationId: updateUser
-      requestBody: { $ref: '#/components/requestBodies/UserPatch' }
+      requestBody: {$ref: '#/components/requestBodies/UserPatch'}
       responses:
-        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+      description: owner manages organization users; admin manages employees only in assigned subdivisions. role=owner transfers leadership
+        transactionally, demotes current owner to admin, and revokes the caller token. Organization comes from the current owner/admin
+        session; administrator scope is enforced server-side.
     delete:
-      tags: [Users]
+      tags:
+      - Users
       operationId: archiveUser
-      responses: { '204': { description: Archived } }
-  /admin/users/{id}/credentials:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
-    patch:
-      tags: [Users]
-      operationId: resetUserCredentials
-      requestBody: { $ref: '#/components/requestBodies/Credentials' }
-      responses: { '204': { description: Credentials changed; prior token revoked } }
-  /admin/users/{id}/progress:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
-    get:
-      tags: [Users]
-      operationId: getUserProgress
-      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
       responses:
-        '200': { description: Course progress and latest exam results, content: { application/json: { schema: { $ref: '#/components/schemas/UserProgress' } } } }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '204': {description: Archived}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+  /admin/users/{id}/credentials:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
+    patch:
+      tags:
+      - Users
+      operationId: resetUserCredentials
+      requestBody: {$ref: '#/components/requestBodies/Credentials'}
+      responses:
+        '204': {description: Credentials changed; prior token revoked}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+  /admin/users/{id}/progress:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
+    get:
+      tags:
+      - Users
+      operationId: getUserProgress
+      parameters:
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/Offset'}
+      responses:
+        '200':
+          description: Course progress and latest exam results
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserProgress'}
+        '404': {$ref: '#/components/responses/NotFound'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/media:
     get:
-      tags: [Media]
+      tags:
+      - Media
       operationId: listMedia
-      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      parameters:
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/Offset'}
       responses:
-        '200': { description: Media list, content: { application/json: { schema: { $ref: '#/components/schemas/MediaList' } } } }
+        '200':
+          description: Media list
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MediaList'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
     post:
-      tags: [Media]
+      tags:
+      - Media
       operationId: createMedia
-      requestBody: { $ref: '#/components/requestBodies/Media' }
+      requestBody: {$ref: '#/components/requestBodies/Media'}
       responses:
-        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Media' } } } }
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Media'}
+      deprecated: true
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/media/{id}:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     get:
-      tags: [Media]
+      tags:
+      - Media
       operationId: getMedia
       responses:
-        '200': { description: Media asset, content: { application/json: { schema: { $ref: '#/components/schemas/Media' } } } }
+        '200':
+          description: Media asset
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Media'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
     delete:
-      tags: [Media]
+      tags:
+      - Media
       operationId: deleteMedia
-      responses: { '204': { description: Deleted }, '409': { $ref: '#/components/responses/Conflict' } }
+      responses:
+        '204': {description: Deleted}
+        '409': {$ref: '#/components/responses/Conflict'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/collections:
     get:
-      tags: [Knowledge]
+      tags:
+      - Knowledge
       operationId: listCollections
-      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      parameters:
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/Offset'}
+      - {$ref: '#/components/parameters/ArchiveStatus'}
       responses:
-        '200': { description: Collections, content: { application/json: { schema: { $ref: '#/components/schemas/CollectionList' } } } }
+        '200':
+          description: Collections
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CollectionList'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+    post:
+      tags:
+      - Knowledge
+      operationId: createCollection
+      requestBody: {$ref: '#/components/requestBodies/Collection'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Collection'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+  /admin/collections/{id}/restore:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     post:
       tags: [Knowledge]
-      operationId: createCollection
-      requestBody: { $ref: '#/components/requestBodies/Collection' }
+      operationId: restoreCollection
+      description: Restores a collection with its existing materials and files.
       responses:
-        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Collection' } } } }
+        '200':
+          description: Restored
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Collection'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/collections/{id}:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     get:
-      tags: [Knowledge]
+      tags:
+      - Knowledge
       operationId: getCollection
       responses:
-        '200': { description: Collection, content: { application/json: { schema: { $ref: '#/components/schemas/Collection' } } } }
+        '200':
+          description: Collection
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Collection'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
     put:
-      tags: [Knowledge]
+      tags:
+      - Knowledge
       operationId: replaceCollection
-      requestBody: { $ref: '#/components/requestBodies/Collection' }
+      requestBody: {$ref: '#/components/requestBodies/Collection'}
       responses:
-        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Collection' } } } }
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Collection'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
     delete:
-      tags: [Knowledge]
+      tags:
+      - Knowledge
       operationId: archiveCollection
       responses:
-        '200': { description: Archived, content: { application/json: { schema: { $ref: '#/components/schemas/Collection' } } } }
+        '200':
+          description: Archived
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Collection'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/collections/{id}/archive:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     post:
-      tags: [Knowledge]
+      tags:
+      - Knowledge
       operationId: archiveCollectionPost
       responses:
-        '200': { description: Archived, content: { application/json: { schema: { $ref: '#/components/schemas/Collection' } } } }
+        '200':
+          description: Archived
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Collection'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/collections/{id}/items:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     get:
-      tags: [Knowledge]
+      tags:
+      - Knowledge
       operationId: listCollectionItems
-      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      parameters:
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/Offset'}
       responses:
-        '200': { description: Items, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeItemList' } } } }
+        '200':
+          description: Items
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KnowledgeItemList'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
     post:
-      tags: [Knowledge]
+      tags:
+      - Knowledge
       operationId: createCollectionItem
-      requestBody: { $ref: '#/components/requestBodies/KnowledgeItem' }
+      requestBody: {$ref: '#/components/requestBodies/KnowledgeItem'}
       responses:
-        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeItem' } } } }
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KnowledgeItem'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/collections/{id}/items/{item_id}:
-    parameters: [{ $ref: '#/components/parameters/ID' }, { $ref: '#/components/parameters/ItemID' }]
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
+    - {$ref: '#/components/parameters/ItemID'}
     get:
-      tags: [Knowledge]
+      tags:
+      - Knowledge
       operationId: getCollectionItem
       responses:
-        '200': { description: Item, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeItem' } } } }
+        '200':
+          description: Item
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KnowledgeItem'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
     put:
-      tags: [Knowledge]
+      tags:
+      - Knowledge
       operationId: replaceCollectionItem
-      requestBody: { $ref: '#/components/requestBodies/KnowledgeItem' }
+      requestBody: {$ref: '#/components/requestBodies/KnowledgeItem'}
       responses:
-        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeItem' } } } }
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KnowledgeItem'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
     delete:
-      tags: [Knowledge]
+      tags:
+      - Knowledge
       operationId: deleteCollectionItem
-      responses: { '204': { description: Deleted } }
+      responses:
+        '204': {description: Deleted}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/courses:
     get:
-      tags: [Courses]
+      tags:
+      - Courses
       operationId: listCourses
-      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      parameters:
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/Offset'}
+      - {$ref: '#/components/parameters/CourseStatus'}
       responses:
-        '200': { description: Courses, content: { application/json: { schema: { $ref: '#/components/schemas/CourseList' } } } }
+        '200':
+          description: Courses
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CourseList'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+    post:
+      tags:
+      - Courses
+      operationId: createCourse
+      requestBody: {$ref: '#/components/requestBodies/Course'}
+      responses:
+        '201':
+          description: Created draft
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Course'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+  /admin/courses/{id}/restore:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     post:
       tags: [Courses]
-      operationId: createCourse
-      requestBody: { $ref: '#/components/requestBodies/Course' }
+      operationId: restoreCourse
+      description: Restores the prior published or draft state and preserves training history.
       responses:
-        '201': { description: Created draft, content: { application/json: { schema: { $ref: '#/components/schemas/Course' } } } }
+        '200':
+          description: Restored
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Course'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/courses/{id}:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     get:
-      tags: [Courses]
+      tags:
+      - Courses
       operationId: getCourse
       responses:
-        '200': { description: Full course, content: { application/json: { schema: { $ref: '#/components/schemas/Course' } } } }
+        '200':
+          description: Full course
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Course'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
     put:
-      tags: [Courses]
+      tags:
+      - Courses
       operationId: replaceCourse
-      description: Replaces modules and blocks transactionally. Returns 409 if used content would be changed.
-      requestBody: { $ref: '#/components/requestBodies/Course' }
+      description: Updates the same course and preserves its publication state. Existing module and block IDs retain learner progress.
+        Archived courses must be restored before editing.
+      requestBody: {$ref: '#/components/requestBodies/Course'}
       responses:
-        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Course' } } } }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Course'}
+        '409': {$ref: '#/components/responses/Conflict'}
     delete:
       tags: [Courses]
-      operationId: archiveCourse
-      responses: { '200': { description: Archived, content: { application/json: { schema: { $ref: '#/components/schemas/Course' } } } } }
+      operationId: deleteCourse
+      description: Physically deletes an unused course and its unused linked exams atomically. Any assignments, progress, attempts or activity history return 409; use archive instead. Tenant and full department write scope are enforced.
+      responses:
+        '204': {description: Course and unused linked tests deleted}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/courses/{id}/publish:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     post:
-      tags: [Courses]
+      tags:
+      - Courses
       operationId: publishCourse
-      responses: { '200': { description: Published, content: { application/json: { schema: { $ref: '#/components/schemas/Course' } } } } }
+      responses:
+        '200':
+          description: Published
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Course'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/courses/{id}/archive:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     post:
-      tags: [Courses]
+      tags:
+      - Courses
       operationId: archiveCoursePost
-      responses: { '200': { description: Archived, content: { application/json: { schema: { $ref: '#/components/schemas/Course' } } } } }
+      responses:
+        '200':
+          description: Archived
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Course'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/exams:
     get:
-      tags: [Exams]
+      tags:
+      - Exams
       operationId: listExams
-      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }, { name: course_id, in: query, schema: { $ref: '#/components/schemas/ID' } }]
+      parameters:
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/Offset'}
+      - {$ref: '#/components/parameters/ArchiveStatus'}
+      - name: course_id
+        in: query
+        schema: {$ref: '#/components/schemas/ID'}
       responses:
-        '200': { description: Exams, content: { application/json: { schema: { $ref: '#/components/schemas/ExamList' } } } }
+        '200':
+          description: Exams
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExamList'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+    post:
+      tags:
+      - Exams
+      operationId: createExam
+      requestBody: {$ref: '#/components/requestBodies/Exam'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Exam'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+  /admin/exams/{id}/restore:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     post:
       tags: [Exams]
-      operationId: createExam
-      requestBody: { $ref: '#/components/requestBodies/Exam' }
+      operationId: restoreExam
+      description: Restores an inactive test; linked course must not be archived.
       responses:
-        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Exam' } } } }
+        '200':
+          description: Restored
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Exam'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/exams/{id}:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     get:
-      tags: [Exams]
+      tags:
+      - Exams
       operationId: getExam
       responses:
-        '200': { description: Full exam, content: { application/json: { schema: { $ref: '#/components/schemas/Exam' } } } }
+        '200':
+          description: Full exam
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Exam'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
     put:
-      tags: [Exams]
+      tags:
+      - Exams
       operationId: replaceExam
-      requestBody: { $ref: '#/components/requestBodies/Exam' }
+      description: Updates the same exam, including exams linked to published courses. Attempts use the questions and settings captured when they started.
+      requestBody: {$ref: '#/components/requestBodies/Exam'}
       responses:
-        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Exam' } } } }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Exam'}
+        '409': {$ref: '#/components/responses/Conflict'}
     delete:
-      tags: [Exams]
+      tags:
+      - Exams
       operationId: deactivateExam
-      responses: { '200': { description: Deactivated, content: { application/json: { schema: { $ref: '#/components/schemas/Exam' } } } } }
+      responses:
+        '200':
+          description: Deactivated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Exam'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/exams/{id}/activate:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     post:
-      tags: [Exams]
+      tags:
+      - Exams
       operationId: activateExam
-      responses: { '200': { description: Activated, content: { application/json: { schema: { $ref: '#/components/schemas/Exam' } } } } }
+      responses:
+        '200':
+          description: Activated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Exam'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/exams/{id}/archive:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     post:
-      tags: [Exams]
+      tags:
+      - Exams
       operationId: archiveExam
-      responses: { '200': { description: Deactivated, content: { application/json: { schema: { $ref: '#/components/schemas/Exam' } } } } }
+      responses:
+        '200':
+          description: Deactivated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Exam'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/assignments:
     get:
-      tags: [Assignments]
+      tags:
+      - Assignments
       operationId: listAssignments
-      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      parameters:
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/Offset'}
       responses:
-        '200': { description: Assignments, content: { application/json: { schema: { $ref: '#/components/schemas/AssignmentList' } } } }
+        '200':
+          description: Assignments
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssignmentList'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
     post:
-      tags: [Assignments]
+      tags:
+      - Assignments
       operationId: createAssignment
-      requestBody: { $ref: '#/components/requestBodies/Assignment' }
+      requestBody: {$ref: '#/components/requestBodies/Assignment'}
       responses:
-        '201': { description: Assigned, content: { application/json: { schema: { $ref: '#/components/schemas/Assignment' } } } }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '201':
+          description: Assigned
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Assignment'}
+        '409': {$ref: '#/components/responses/Conflict'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+  /admin/assignments/{id}:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
+    delete:
+      tags:
+      - Assignments
+      operationId: deleteAssignment
+      description: Removes a cancelled assignment from the list while retaining its enrollment references.
+      responses:
+        '204':
+          description: Removed
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/assignments/{id}/cancel:
-    parameters: [{ $ref: '#/components/parameters/ID' }]
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
     post:
-      tags: [Assignments]
+      tags:
+      - Assignments
       operationId: cancelAssignment
-      responses: { '200': { description: Cancelled, content: { application/json: { schema: { $ref: '#/components/schemas/Assignment' } } } } }
+      responses:
+        '200':
+          description: Cancelled
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Assignment'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/dashboard/summary:
     get:
-      tags: [Analytics]
+      tags:
+      - Analytics
       operationId: dashboardSummary
-      responses: { '200': { description: Summary, content: { application/json: { schema: { $ref: '#/components/schemas/Summary' } } } } }
+      responses:
+        '200':
+          description: Summary
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Summary'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/analytics/summary:
     get:
-      tags: [Analytics]
+      tags:
+      - Analytics
       operationId: analyticsSummary
-      responses: { '200': { description: Summary, content: { application/json: { schema: { $ref: '#/components/schemas/Summary' } } } } }
+      responses:
+        '200':
+          description: Summary
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Summary'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/analytics:
     get:
-      tags: [Analytics]
+      tags:
+      - Analytics
       operationId: analytics
-      responses: { '200': { description: Summary and activity, content: { application/json: { schema: { $ref: '#/components/schemas/Analytics' } } } } }
+      responses:
+        '200':
+          description: Summary, activity, delayed program stages and test questions with incorrect answers
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Analytics'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/analytics/results:
     get:
-      tags: [Analytics]
+      tags:
+      - Analytics
       operationId: listExamResults
       parameters:
-        - { $ref: '#/components/parameters/ReportLimit' }
-        - { $ref: '#/components/parameters/Offset' }
-        - { $ref: '#/components/parameters/ReportUserID' }
-        - { $ref: '#/components/parameters/ReportSubdivisionID' }
-        - { $ref: '#/components/parameters/ReportCourseID' }
-        - { $ref: '#/components/parameters/ReportFrom' }
-        - { $ref: '#/components/parameters/ReportTo' }
-      responses: { '200': { description: Exam attempts, content: { application/json: { schema: { $ref: '#/components/schemas/ExamResults' } } } } }
+      - {$ref: '#/components/parameters/ReportLimit'}
+      - {$ref: '#/components/parameters/Offset'}
+      - {$ref: '#/components/parameters/ReportUserID'}
+      - {$ref: '#/components/parameters/ReportSubdivisionID'}
+      - {$ref: '#/components/parameters/ReportCourseID'}
+      - {$ref: '#/components/parameters/ReportFrom'}
+      - {$ref: '#/components/parameters/ReportTo'}
+      responses:
+        '200':
+          description: Exam attempts
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExamResults'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/reports:
     get:
-      tags: [Analytics]
+      tags:
+      - Analytics
       operationId: listReportRows
       parameters:
-        - { $ref: '#/components/parameters/ReportLimit' }
-        - { $ref: '#/components/parameters/Offset' }
-        - { $ref: '#/components/parameters/ReportUserID' }
-        - { $ref: '#/components/parameters/ReportSubdivisionID' }
-        - { $ref: '#/components/parameters/ReportCourseID' }
-        - { $ref: '#/components/parameters/ReportFrom' }
-        - { $ref: '#/components/parameters/ReportTo' }
-      responses: { '200': { description: Report, content: { application/json: { schema: { $ref: '#/components/schemas/Report' } } } } }
+      - {$ref: '#/components/parameters/ReportLimit'}
+      - {$ref: '#/components/parameters/Offset'}
+      - {$ref: '#/components/parameters/ReportUserID'}
+      - {$ref: '#/components/parameters/ReportSubdivisionID'}
+      - {$ref: '#/components/parameters/ReportCourseID'}
+      - {$ref: '#/components/parameters/ReportFrom'}
+      - {$ref: '#/components/parameters/ReportTo'}
+      responses:
+        '200':
+          description: Report
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Report'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/reports/export.csv:
     get:
-      tags: [Analytics]
+      tags:
+      - Analytics
       operationId: exportReportCSV
       parameters:
-        - { $ref: '#/components/parameters/ReportUserID' }
-        - { $ref: '#/components/parameters/ReportSubdivisionID' }
-        - { $ref: '#/components/parameters/ReportCourseID' }
-        - { $ref: '#/components/parameters/ReportFrom' }
-        - { $ref: '#/components/parameters/ReportTo' }
+      - {$ref: '#/components/parameters/ReportUserID'}
+      - {$ref: '#/components/parameters/ReportSubdivisionID'}
+      - {$ref: '#/components/parameters/ReportCourseID'}
+      - {$ref: '#/components/parameters/ReportFrom'}
+      - {$ref: '#/components/parameters/ReportTo'}
       responses:
-        '200': { description: CSV report, content: { text/csv: { schema: { type: string, format: binary } } } }
-        '422': { description: More than 10000 rows }
+        '200':
+          description: CSV report
+          content:
+            text/csv:
+              schema: {type: string, format: binary}
+        '422': {description: More than 10000 rows}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
   /admin/settings:
     get:
-      tags: [Settings]
+      tags:
+      - Settings
       operationId: getSettings
-      responses: { '200': { description: Organization settings, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } } }
+      responses:
+        '200':
+          description: Organization settings
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Settings'}
+      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
     patch:
-      tags: [Settings]
+      tags:
+      - Settings
       operationId: updateSettings
-      description: admin or super_admin
-      requestBody: { $ref: '#/components/requestBodies/Settings' }
-      responses: { '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } } }
+      description: owner only. Organization comes from the current session.
+      requestBody: {$ref: '#/components/requestBodies/Settings'}
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Settings'}
+  /platform/organizations:
+    get:
+      tags:
+      - Platform
+      operationId: platformOrganizations
+      description: super_admin only. Search q matches organization name and email.
+      parameters:
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/Offset'}
+      - name: q
+        in: query
+        schema: {type: string, maxLength: 100}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PlatformOrganizations'}
+    post:
+      tags:
+      - Platform
+      operationId: provisionOrganization
+      description: super_admin only. Organization, owner without a primary subdivision, credentials and audit event commit atomically. No subdivisions are created.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PlatformOrganizationInput'}
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PlatformOrganization'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /platform/organizations/{id}/restore:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
+    post:
+      tags: [Platform]
+      operationId: restorePlatformOrganization
+      description: Only an original super_admin session without impersonation. Restores inactive or archived organizations, including historical inactive rows without archived_at. Updates organization and restore_organization audit event atomically; does not restore users, departments or materials.
+      responses:
+        '200':
+          description: Organization restored
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organization'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /platform/organizations/{id}/owner:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
+    post:
+      tags:
+      - Platform
+      operationId: assignInitialOwner
+      description: super_admin only; only when no nonarchived owner exists. Creates the owner without a primary subdivision and never creates a department.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InitialOwnerInput'}
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InitialOwnerResult'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /platform/organizations/{id}/impersonate:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
+    post:
+      tags:
+      - Platform
+      operationId: impersonateOwner
+      description: super_admin only. Delegated owner session expires in at most 30 minutes. Browser calls store the original session in an HttpOnly platform cookie for /auth/return and expose no bearer token. Bearer API clients receive a delegated bearer token. Operator and target status, role, password and revision are checked on every request; audit event is persisted.
+      parameters:
+      - {$ref: '#/components/parameters/CSRFGuard'}
+      responses:
+        '200':
+          description: Browser session cookie or delegated bearer token
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [expires_in]
+                  properties:
+                    expires_in: {type: integer, description: Seconds until expiry}
+                - type: object
+                  additionalProperties: false
+                  required: [access_token, token_type, expires_in]
+                  properties:
+                    access_token: {type: string}
+                    token_type: {type: string, const: Bearer}
+                    expires_in: {type: integer, description: Seconds until expiry}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /admin/media/upload:
+    post:
+      tags:
+      - Media
+      operationId: uploadMedia
+      description: Single file <=25 MiB. Image/video/audio/PDF/text/OpenXML allowlist checked from content. HTML/SVG/executables rejected.
+        Admin requires own nonempty scope. At most four concurrent uploads; 429 on saturation. Organization comes from the current owner/admin
+        session; administrator scope is enforced server-side.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                file: {type: string, format: binary}
+                title: {type: string, maxLength: 50}
+                kind:
+                  type: string
+                  enum:
+                  - image
+                  - video
+                  - audio
+                  - file
+                subdivision_ids: {type: string, description: JSON encoded UUID array; each field occurs once., example: '["11111111-1111-4111-8111-111111111111"]'}
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Media'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '415': {description: Unsupported or unsafe file content}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /admin/media/{id}/content:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
+    get:
+      tags:
+      - Media
+      operationId: downloadMedia
+      description: Authenticated download within organization and subdivision visibility. no-store, nosniff; unsafe inline types never
+        served. Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+      responses:
+        '200':
+          description: File bytes
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /employee/dashboard:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1dashboard'
+  /employee/courses:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1courses'
+  /employee/courses/{id}:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1courses~1{id}'
+  /employee/courses/{id}/start:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1courses~1{id}~1start'
+  /employee/courses/{id}/blocks/{block_id}/complete:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1courses~1{id}~1blocks~1{block_id}~1complete'
+  /employee/exams:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1exams'
+  /employee/exams/{id}:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1exams~1{id}'
+  /employee/exams/{id}/attempts:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1exams~1{id}~1attempts'
+  /employee/attempts/{id}:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1attempts~1{id}'
+  /employee/attempts/{id}/answers:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1attempts~1{id}~1answers'
+  /employee/attempts/{id}/submit:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1attempts~1{id}~1submit'
+  /employee/results:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1results'
+  /employee/collections:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1collections'
+  /employee/collections/{id}:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1collections~1{id}'
+  /employee/collections/{id}/items:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1collections~1{id}~1items'
+  /employee/collections/{id}/items/{item_id}:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1collections~1{id}~1items~1{item_id}'
+  /employee/profile:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1profile'
+  /employee/notifications:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1notifications'
+  /employee/notifications/{id}/read:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1notifications~1{id}~1read'
+  /employee/notifications/read-all:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1notifications~1read-all'
+  /employee/media/{id}/content:
+    $ref: './employee-openapi.yaml#/paths/~1employee~1media~1{id}~1content'
+  /admin/learning/reviews:
+    $ref: './employee-openapi.yaml#/paths/~1admin~1learning~1reviews'
+  /admin/learning/attempts/{id}:
+    $ref: './employee-openapi.yaml#/paths/~1admin~1learning~1attempts~1{id}'
+  /admin/learning/attempts/{id}/grade:
+    $ref: './employee-openapi.yaml#/paths/~1admin~1learning~1attempts~1{id}~1grade'
 components:
   securitySchemes:
-    bearerAuth: { type: http, scheme: bearer }
+    bearerAuth: {type: http, scheme: bearer}
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-lms_session
+      description: Production browser cookie. Local HTTP development uses lms_session with AUTH_COOKIE_SECURE=false. All cookie-authenticated mutations require X-CSRF-Guard=1 and a trusted Origin.
   parameters:
-    ID: { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ID' } }
-    ItemID: { name: item_id, in: path, required: true, schema: { $ref: '#/components/schemas/ID' } }
-    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
-    ReportLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
-    Offset: { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
-    ReportUserID: { name: user_id, in: query, schema: { $ref: '#/components/schemas/ID' } }
-    ReportSubdivisionID: { name: subdivision_id, in: query, schema: { $ref: '#/components/schemas/ID' } }
-    ReportCourseID: { name: course_id, in: query, schema: { $ref: '#/components/schemas/ID' } }
-    ReportFrom: { name: from, in: query, description: Inclusive UTC date; must be paired with to, schema: { type: string, format: date } }
-    ReportTo: { name: to, in: query, description: Inclusive UTC date; must be paired with from; maximum span 366 days, schema: { type: string, format: date } }
+    CSRFGuard:
+      name: X-CSRF-Guard
+      in: header
+      required: false
+      description: Set to 1 for browser login and every cookie-authenticated POST, PUT, PATCH or DELETE. Bearer-only API calls do not require it.
+      schema: {type: string, const: '1'}
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/ID'}
+    ItemID:
+      name: item_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/ID'}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    ReportLimit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+    ArchiveStatus:
+      name: status
+      in: query
+      schema: {type: string, enum: [active, archived, all], default: active}
+      description: Active list by default; archived and all remain limited to the current organization and departments.
+    CourseStatus:
+      name: status
+      in: query
+      schema: {type: string, enum: [active, draft, published, archived, all], default: active}
+      description: Active includes draft and published courses.
+    Offset:
+      name: offset
+      in: query
+      schema: {type: integer, minimum: 0, default: 0}
+    ReportUserID:
+      name: user_id
+      in: query
+      schema: {$ref: '#/components/schemas/ID'}
+    ReportSubdivisionID:
+      name: subdivision_id
+      in: query
+      schema: {$ref: '#/components/schemas/ID'}
+    ReportCourseID:
+      name: course_id
+      in: query
+      schema: {$ref: '#/components/schemas/ID'}
+    ReportFrom:
+      name: from
+      in: query
+      description: Inclusive UTC date; must be paired with to
+      schema: {type: string, format: date}
+    ReportTo:
+      name: to
+      in: query
+      description: Inclusive UTC date; must be paired with from; maximum span 366 days
+      schema: {type: string, format: date}
   responses:
-    Unauthorized: { description: Authentication required or expired }
-    Forbidden: { description: Insufficient role or forbidden origin }
-    NotFound: { description: Resource does not exist in this organization }
-    Conflict: { description: Resource state conflict }
-    RateLimited: { description: Too many login attempts }
+    Unauthorized: {description: Authentication required or expired}
+    Forbidden: {description: Insufficient role or forbidden origin}
+    NotFound: {description: Resource does not exist in this organization}
+    Conflict: {description: Resource state conflict}
+    RateLimited: {description: Too many login attempts}
   requestBodies:
     Organization:
       required: true
-      content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationInput' } } }
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/OrganizationInput'}
     OrganizationPatch:
       required: true
-      content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationPatch' } } }
-    InitialAdmin:
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/OrganizationPatch'}
+    InitialOwner:
       required: true
-      content: { application/json: { schema: { $ref: '#/components/schemas/InitialAdminInput' } } }
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/InitialOwnerInput'}
     Subdivision:
       required: true
-      content: { application/json: { schema: { $ref: '#/components/schemas/SubdivisionInput' } } }
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/SubdivisionInput'}
     SubdivisionPatch:
       required: true
-      content: { application/json: { schema: { $ref: '#/components/schemas/SubdivisionPatch' } } }
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/SubdivisionPatch'}
     UserCreate:
       required: true
-      content: { application/json: { schema: { $ref: '#/components/schemas/UserInput' } } }
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/UserInput'}
     UserPatch:
       required: true
-      content: { application/json: { schema: { $ref: '#/components/schemas/UserPatch' } } }
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/UserPatch'}
     Credentials:
       required: true
-      content: { application/json: { schema: { $ref: '#/components/schemas/Credentials' } } }
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Credentials'}
     Media:
       required: true
-      content: { application/json: { schema: { $ref: '#/components/schemas/MediaInput' } } }
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MediaInput'}
     Collection:
       required: true
-      content: { application/json: { schema: { $ref: '#/components/schemas/CollectionInput' } } }
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/CollectionInput'}
     KnowledgeItem:
       required: true
-      content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeItemInput' } } }
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/KnowledgeItemInput'}
     Course:
       required: true
-      content: { application/json: { schema: { $ref: '#/components/schemas/CourseInput' } } }
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/CourseInput'}
     Exam:
       required: true
-      content: { application/json: { schema: { $ref: '#/components/schemas/ExamInput' } } }
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ExamInput'}
     Assignment:
       required: true
-      content: { application/json: { schema: { $ref: '#/components/schemas/AssignmentInput' } } }
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/AssignmentInput'}
     Settings:
       required: true
-      content: { application/json: { schema: { $ref: '#/components/schemas/SettingsPatch' } } }
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/SettingsPatch'}
   schemas:
-    ID: { type: string, format: uuid }
-    DateTime: { type: string, format: date-time }
+    ID: {type: string, format: uuid}
+    DateTime: {type: string, format: date-time}
     CurrentAdmin:
       type: object
-      required: [id, organization_id, subdivision_id, first_name, last_name, role, status, email]
+      required:
+      - id
+      - organization_id
+      - subdivision_id
+      - first_name
+      - last_name
+      - role
+      - status
+      - email
+      - login
+      - timezone
+      - session_id
+      - must_change_password
       properties:
-        id: { $ref: '#/components/schemas/ID' }
-        organization_id: { $ref: '#/components/schemas/ID' }
-        subdivision_id: { $ref: '#/components/schemas/ID' }
-        first_name: { type: string }
-        last_name: { type: string }
-        role: { type: string, enum: [manager, admin, super_admin] }
-        status: { type: string }
-        email: { type: string, format: email }
+        id: {$ref: '#/components/schemas/ID'}
+        organization_id: {$ref: '#/components/schemas/ID'}
+        subdivision_id:
+          type: [string, 'null']
+          format: uuid
+          description: Null for a newly created owner before subdivisions exist.
+        first_name: {type: string}
+        last_name: {type: string}
+        role:
+          type: string
+          enum:
+          - admin
+          - owner
+          - super_admin
+          - employee
+        status: {type: string}
+        email: {type: string, description: Empty when an employee has no email address.}
+        login: {type: string}
+        subdivision_ids:
+          type: array
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/ID'}
+          description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
+        organization_name: {type: string}
+        timezone: {type: string, example: UTC}
+        session_id: {$ref: '#/components/schemas/ID'}
+        must_change_password: {type: boolean}
+        impersonator:
+          type:
+          - object
+          - 'null'
+          properties:
+            id: {$ref: '#/components/schemas/ID'}
+            first_name: {type: string}
+            last_name: {type: string}
     OrganizationInput:
       type: object
       additionalProperties: false
-      required: [name, email, city, street, house_number, venue_type]
+      required:
+      - name
+      - email
+      - city
+      - street
+      - house_number
+      - venue_type
       properties:
-        name: { type: string, minLength: 3, maxLength: 100 }
-        email: { type: string, format: email, maxLength: 100 }
-        city: { type: string, minLength: 2, maxLength: 100 }
-        street: { type: string, minLength: 2, maxLength: 100 }
-        house_number: { type: string, minLength: 1, maxLength: 20 }
-        venue_type: { type: string, minLength: 1, maxLength: 50 }
-        logo_url: { type: [string, 'null'], format: uri }
-        phone_number: { type: [string, 'null'] }
+        name: {type: string, minLength: 3, maxLength: 100}
+        email: {type: string, format: email, maxLength: 100}
+        city: {type: string, minLength: 2, maxLength: 100}
+        street: {type: string, minLength: 2, maxLength: 100}
+        house_number: {type: string, minLength: 1, maxLength: 20}
+        venue_type: {type: string, minLength: 1, maxLength: 50}
+        logo_url:
+          type:
+          - string
+          - 'null'
+          format: uri-reference
+          description: Internal uploaded image URL. Set after organization creation using owner session.
+        phone_number:
+          type:
+          - string
+          - 'null'
     OrganizationPatch:
       type: object
       additionalProperties: false
       minProperties: 1
       properties:
-        name: { type: string, minLength: 3, maxLength: 100 }
-        email: { type: string, format: email, maxLength: 100 }
-        city: { type: string, minLength: 2, maxLength: 100 }
-        street: { type: string, minLength: 2, maxLength: 100 }
-        house_number: { type: string, minLength: 1, maxLength: 20 }
-        venue_type: { type: string, minLength: 1, maxLength: 50 }
-        logo_url: { type: [string, 'null'], format: uri }
-        phone_number: { type: [string, 'null'] }
+        name: {type: string, minLength: 3, maxLength: 100}
+        email: {type: string, format: email, maxLength: 100}
+        city: {type: string, minLength: 2, maxLength: 100}
+        street: {type: string, minLength: 2, maxLength: 100}
+        house_number: {type: string, minLength: 1, maxLength: 20}
+        venue_type: {type: string, minLength: 1, maxLength: 50}
+        logo_url:
+          type:
+          - string
+          - 'null'
+          format: uri-reference
+          description: Internal uploaded image URL. Set after organization creation using owner session.
+        phone_number:
+          type:
+          - string
+          - 'null'
     Organization:
       allOf:
-        - { $ref: '#/components/schemas/OrganizationInput' }
-        - type: object
-          required: [id, is_active, created_at, updated_at]
-          properties:
-            id: { $ref: '#/components/schemas/ID' }
-            is_active: { type: boolean }
-            archived_at: { type: [string, 'null'], format: date-time }
-            created_at: { $ref: '#/components/schemas/DateTime' }
-            updated_at: { $ref: '#/components/schemas/DateTime' }
-    InitialAdminInput:
+      - {$ref: '#/components/schemas/OrganizationInput'}
+      - type: object
+        required:
+        - id
+        - is_active
+        - created_at
+        - updated_at
+        properties:
+          id: {$ref: '#/components/schemas/ID'}
+          is_active: {type: boolean}
+          archived_at:
+            type:
+            - string
+            - 'null'
+            format: date-time
+          created_at: {$ref: '#/components/schemas/DateTime'}
+          updated_at: {$ref: '#/components/schemas/DateTime'}
+    InitialOwnerInput:
       type: object
       additionalProperties: false
-      required: [first_name, last_name, email, login, password]
+      required:
+      - first_name
+      - last_name
+      - email
+      - login
+      - password
       properties:
-        first_name: { type: string, minLength: 1, maxLength: 50 }
-        last_name: { type: string, minLength: 1, maxLength: 50 }
-        email: { type: string, format: email, maxLength: 100 }
-        login: { type: string, minLength: 3, maxLength: 100 }
-        password: { type: string, minLength: 12, maxLength: 72 }
-        subdivision_name: { type: string, minLength: 1, maxLength: 50, default: Main }
-    InitialAdminResult:
+        first_name: {type: string, minLength: 1, maxLength: 50}
+        last_name: {type: string, minLength: 1, maxLength: 50}
+        email: {type: string, format: email, maxLength: 100}
+        login: {type: string, minLength: 3, maxLength: 100}
+        password: {type: string, minLength: 12, maxLength: 72}
+    InitialOwnerResult:
       type: object
-      required: [id, organization_id, subdivision_id, email, role]
+      required:
+      - id
+      - organization_id
+      - subdivision_id
+      - email
+      - role
       properties:
-        id: { $ref: '#/components/schemas/ID' }
-        organization_id: { $ref: '#/components/schemas/ID' }
-        subdivision_id: { $ref: '#/components/schemas/ID' }
-        email: { type: string, format: email }
-        role: { type: string, const: admin }
+        id: {$ref: '#/components/schemas/ID'}
+        organization_id: {$ref: '#/components/schemas/ID'}
+        subdivision_id: {type: [string, 'null'], format: uuid, description: 'Owners and platform administrators may have no primary department.'}
+        email: {type: string, format: email}
+        role: {type: string, const: owner}
     SubdivisionInput:
       type: object
       additionalProperties: false
-      required: [name]
+      required:
+      - name
       properties:
-        name: { type: string, minLength: 1, maxLength: 50 }
-        description: { type: [string, 'null'], maxLength: 150 }
+        name: {type: string, minLength: 1, maxLength: 50}
+        description:
+          type:
+          - string
+          - 'null'
+          maxLength: 150
     SubdivisionPatch:
       type: object
       additionalProperties: false
       properties:
-        name: { type: string, minLength: 1, maxLength: 50 }
-        description: { type: [string, 'null'], maxLength: 150 }
+        name: {type: string, minLength: 1, maxLength: 50}
+        description:
+          type:
+          - string
+          - 'null'
+          maxLength: 150
     Subdivision:
       allOf:
-        - { $ref: '#/components/schemas/SubdivisionInput' }
-        - type: object
-          required: [id, organization_id, is_active]
-          properties:
-            id: { $ref: '#/components/schemas/ID' }
-            organization_id: { $ref: '#/components/schemas/ID' }
-            is_active: { type: boolean }
-            archived_at: { type: [string, 'null'], format: date-time }
+      - {$ref: '#/components/schemas/SubdivisionInput'}
+      - type: object
+        required:
+        - id
+        - organization_id
+        - is_active
+        properties:
+          id: {$ref: '#/components/schemas/ID'}
+          organization_id: {$ref: '#/components/schemas/ID'}
+          is_active: {type: boolean}
+          archived_at:
+            type:
+            - string
+            - 'null'
+            format: date-time
     UserInput:
       type: object
       additionalProperties: false
-      required: [subdivision_id, last_name, first_name, role, status, position, email, login, password]
+      required:
+      - subdivision_id
+      - last_name
+      - first_name
+      - role
+      - status
+      - position
+      - login
+      - password
+      allOf:
+      - if:
+          properties:
+            role: {enum: [owner, admin]}
+        then:
+          required: [email]
+          properties:
+            email: {type: string, format: email, minLength: 1}
       properties:
-        subdivision_id: { $ref: '#/components/schemas/ID' }
-        last_name: { type: string, maxLength: 50 }
-        first_name: { type: string, maxLength: 50 }
-        middle_name: { type: [string, 'null'], maxLength: 50 }
-        role: { type: string, enum: [employee, manager, admin] }
-        status: { type: string, enum: [active, training, vacation, blocked] }
-        position: { type: string, maxLength: 50 }
-        email: { type: string, format: email, maxLength: 100 }
-        login: { type: string, minLength: 3, maxLength: 100 }
-        password: { type: string, minLength: 12, maxLength: 72 }
-        phone_number: { type: [string, 'null'] }
-        hired_at: { type: [string, 'null'], format: date }
-        avatar_url: { type: [string, 'null'], format: uri, description: HTTPS only }
+        subdivision_id: {$ref: '#/components/schemas/ID'}
+        last_name: {type: string, maxLength: 50}
+        first_name: {type: string, maxLength: 50}
+        middle_name:
+          type:
+          - string
+          - 'null'
+          maxLength: 50
+        role:
+          type: string
+          enum:
+          - employee
+          - admin
+          - owner
+        status:
+          type: string
+          enum:
+          - active
+          - training
+          - vacation
+          - blocked
+        position: {type: string, maxLength: 50}
+        email: {type: [string, 'null'], maxLength: 100, description: Optional for employees.}
+        login: {type: string, minLength: 3, maxLength: 100}
+        password: {type: string, minLength: 12, maxLength: 72}
+        phone_number:
+          type:
+          - string
+          - 'null'
+        hired_at:
+          type:
+          - string
+          - 'null'
+          format: date
+        avatar_url:
+          type:
+          - string
+          - 'null'
+          format: uri-reference
+          description: Internal image URL returned by /admin/media/upload.
+        subdivision_ids:
+          type: array
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/ID'}
+          description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
+        telegram:
+          type:
+          - string
+          - 'null'
+          maxLength: 255
+        whatsapp:
+          type:
+          - string
+          - 'null'
+          maxLength: 255
+        vk:
+          type:
+          - string
+          - 'null'
+          maxLength: 255
     UserPatch:
       type: object
       additionalProperties: false
       properties:
-        subdivision_id: { $ref: '#/components/schemas/ID' }
-        last_name: { type: string }
-        first_name: { type: string }
-        role: { type: string, enum: [employee, manager, admin] }
-        status: { type: string, enum: [active, training, vacation, blocked] }
-        position: { type: string }
-        email: { type: string, format: email }
-        phone_number: { type: string }
-        hired_at: { type: [string, 'null'], format: date }
-        avatar_url: { type: [string, 'null'], format: uri, description: HTTPS only }
+        subdivision_id: {$ref: '#/components/schemas/ID'}
+        last_name: {type: string}
+        first_name: {type: string}
+        role:
+          type: string
+          enum:
+          - employee
+          - admin
+          - owner
+        status:
+          type: string
+          enum:
+          - active
+          - training
+          - vacation
+          - blocked
+        position: {type: string}
+        email: {type: [string, 'null'], maxLength: 100, description: Null clears the email address of an employee.}
+        phone_number: {type: string}
+        hired_at:
+          type:
+          - string
+          - 'null'
+          format: date
+        avatar_url:
+          type:
+          - string
+          - 'null'
+          format: uri-reference
+          description: Internal image URL returned by /admin/media/upload.
+        subdivision_ids:
+          type: array
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/ID'}
+          description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
+        telegram:
+          type:
+          - string
+          - 'null'
+          maxLength: 255
+        whatsapp:
+          type:
+          - string
+          - 'null'
+          maxLength: 255
+        vk:
+          type:
+          - string
+          - 'null'
+          maxLength: 255
     Credentials:
       type: object
       additionalProperties: false
       properties:
-        login: { type: string, minLength: 3, maxLength: 100 }
-        password: { type: string, minLength: 12, maxLength: 72 }
+        login: {type: string, minLength: 3, maxLength: 100}
+        password: {type: string, minLength: 12, maxLength: 72}
     User:
       type: object
-      required: [id, organization_id, subdivision_id, last_name, first_name, role, status, position, email]
+      required:
+      - id
+      - organization_id
+      - subdivision_id
+      - last_name
+      - first_name
+      - role
+      - status
+      - position
+      - email
       properties:
-        id: { $ref: '#/components/schemas/ID' }
-        organization_id: { $ref: '#/components/schemas/ID' }
-        subdivision_id: { $ref: '#/components/schemas/ID' }
-        last_name: { type: string }
-        first_name: { type: string }
-        middle_name: { type: [string, 'null'] }
-        role: { type: string, enum: [employee, manager, admin, super_admin] }
-        status: { type: string, enum: [active, training, vacation, blocked, archived] }
-        position: { type: string }
-        email: { type: string, format: email }
-        hired_at: { type: [string, 'null'], format: date }
-        avatar_url: { type: [string, 'null'], format: uri }
-        last_login: { type: [string, 'null'], format: date-time }
-        archived_at: { type: [string, 'null'], format: date-time }
-        created_at: { $ref: '#/components/schemas/DateTime' }
-        updated_at: { $ref: '#/components/schemas/DateTime' }
-        phone_number: { type: [string, 'null'] }
+        id: {$ref: '#/components/schemas/ID'}
+        organization_id: {$ref: '#/components/schemas/ID'}
+        subdivision_id: {type: [string, 'null'], format: uuid, description: 'Owners and platform administrators may have no primary department.'}
+        last_name: {type: string}
+        first_name: {type: string}
+        middle_name:
+          type:
+          - string
+          - 'null'
+        role:
+          type: string
+          enum:
+          - employee
+          - admin
+          - owner
+          - super_admin
+        status:
+          type: string
+          enum:
+          - active
+          - training
+          - vacation
+          - blocked
+          - archived
+        position: {type: string}
+        email: {type: string, description: Empty when an employee has no email address.}
+        hired_at:
+          type:
+          - string
+          - 'null'
+          format: date
+        avatar_url:
+          type:
+          - string
+          - 'null'
+          format: uri-reference
+          description: Internal image URL returned by /admin/media/upload.
+        last_login:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        archived_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        created_at: {$ref: '#/components/schemas/DateTime'}
+        updated_at: {$ref: '#/components/schemas/DateTime'}
+        phone_number:
+          type:
+          - string
+          - 'null'
+        subdivision_ids:
+          type: array
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/ID'}
+          description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
+        telegram:
+          type:
+          - string
+          - 'null'
+          maxLength: 255
+        whatsapp:
+          type:
+          - string
+          - 'null'
+          maxLength: 255
+        vk:
+          type:
+          - string
+          - 'null'
+          maxLength: 255
     UserProgress:
       type: object
-      required: [user_id, organization_id, courses, recent_exam_results, limit, offset]
+      required:
+      - user_id
+      - organization_id
+      - courses
+      - recent_exam_results
+      - limit
+      - offset
       properties:
-        user_id: { $ref: '#/components/schemas/ID' }
-        organization_id: { $ref: '#/components/schemas/ID' }
-        courses: { type: array, items: { $ref: '#/components/schemas/CourseProgress' } }
-        recent_exam_results: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/UserExamResult' } }
-        limit: { type: integer }
-        offset: { type: integer }
+        user_id: {$ref: '#/components/schemas/ID'}
+        organization_id: {$ref: '#/components/schemas/ID'}
+        courses:
+          type: array
+          items: {$ref: '#/components/schemas/CourseProgress'}
+        recent_exam_results:
+          type: array
+          maxItems: 10
+          items: {$ref: '#/components/schemas/UserExamResult'}
+        limit: {type: integer}
+        offset: {type: integer}
     CourseProgress:
       type: object
       properties:
-        course_id: { $ref: '#/components/schemas/ID' }
-        title: { type: string }
-        course_status: { type: string }
-        progress_percent: { type: integer }
-        progress_status: { type: string }
-        latest_exam_result: { oneOf: [{ $ref: '#/components/schemas/UserExamResult' }, { type: 'null' }] }
+        course_id: {$ref: '#/components/schemas/ID'}
+        title: {type: string}
+        course_status: {type: string}
+        progress_percent: {type: integer}
+        progress_status: {type: string}
+        latest_exam_result:
+          oneOf:
+          - {$ref: '#/components/schemas/UserExamResult'}
+          - {type: 'null'}
     UserExamResult:
       type: object
       properties:
-        attempt_id: { $ref: '#/components/schemas/ID' }
-        exam_id: { $ref: '#/components/schemas/ID' }
-        exam_title: { type: string }
-        course_id: { $ref: '#/components/schemas/ID' }
-        course_title: { type: string }
-        status: { type: string }
-        score_percent: { type: [integer, 'null'] }
-        finished_at: { $ref: '#/components/schemas/DateTime' }
+        attempt_id: {$ref: '#/components/schemas/ID'}
+        exam_id: {$ref: '#/components/schemas/ID'}
+        exam_title: {type: string}
+        course_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        course_title:
+          type:
+          - string
+          - 'null'
+        status: {type: string}
+        score_percent:
+          type:
+          - integer
+          - 'null'
+        finished_at: {$ref: '#/components/schemas/DateTime'}
     MediaInput:
       type: object
       additionalProperties: false
-      required: [kind, url]
+      required:
+      - kind
+      - url
       properties:
-        kind: { type: string, enum: [video, image, file, audio] }
-        url: { type: string, format: uri, description: HTTPS only }
-        title: { type: [string, 'null'], maxLength: 50 }
-        mime_type: { type: [string, 'null'], maxLength: 50 }
-        size_bytes: { type: [integer, 'null'], minimum: 0 }
-        poster_url: { type: [string, 'null'], format: uri }
+        kind:
+          type: string
+          enum:
+          - video
+          - image
+          - file
+          - audio
+        url: {type: string, format: uri-reference, description: New uploads return a protected internal URL. External HTTPS metadata
+            is a legacy interface.}
+        title:
+          type:
+          - string
+          - 'null'
+          maxLength: 50
+        mime_type:
+          type:
+          - string
+          - 'null'
+          maxLength: 100
+        size_bytes:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+        poster_url:
+          type:
+          - string
+          - 'null'
+          format: uri
+        subdivision_ids:
+          type: array
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/ID'}
+          description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
     Media:
       allOf:
-        - { $ref: '#/components/schemas/MediaInput' }
-        - type: object
-          required: [id]
-          properties: { id: { $ref: '#/components/schemas/ID' } }
+      - {$ref: '#/components/schemas/MediaInput'}
+      - type: object
+        required:
+        - id
+        properties:
+          id: {$ref: '#/components/schemas/ID'}
+          subdivision_ids:
+            type: array
+            uniqueItems: true
+            items: {$ref: '#/components/schemas/ID'}
+            description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
+          original_filename:
+            type:
+            - string
+            - 'null'
     MediaList:
       type: object
       properties:
-        items: { type: array, items: { $ref: '#/components/schemas/Media' } }
-        total: { type: integer }
-        limit: { type: integer }
-        offset: { type: integer }
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Media'}
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}
     CollectionInput:
       type: object
       additionalProperties: false
-      required: [title, subdivision_ids]
+      required:
+      - title
       properties:
-        title: { type: string, minLength: 1, maxLength: 50 }
-        subtitle: { type: [string, 'null'], maxLength: 50 }
-        subdivision_ids: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/ID' } }
+        title: {type: string, minLength: 1, maxLength: 50}
+        subtitle:
+          type:
+          - string
+          - 'null'
+          maxLength: 50
+        subdivision_ids:
+          type: array
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/ID'}
     Collection:
       type: object
-      required: [id, title, is_active, subdivision_ids]
+      required:
+      - id
+      - title
+      - is_active
+      - subdivision_ids
       properties:
-        id: { $ref: '#/components/schemas/ID' }
-        title: { type: string }
-        subtitle: { type: [string, 'null'] }
-        is_active: { type: boolean }
-        subdivision_ids: { type: array, items: { $ref: '#/components/schemas/ID' } }
+        id: {$ref: '#/components/schemas/ID'}
+        title: {type: string}
+        subtitle:
+          type:
+          - string
+          - 'null'
+        is_active: {type: boolean}
+        subdivision_ids:
+          type: array
+          items: {$ref: '#/components/schemas/ID'}
     CollectionList:
       type: object
       properties:
-        items: { type: array, items: { $ref: '#/components/schemas/Collection' } }
-        limit: { type: integer }
-        offset: { type: integer }
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Collection'}
+        limit: {type: integer}
+        offset: {type: integer}
     KnowledgeItemInput:
       type: object
       additionalProperties: false
-      required: [type, name, content, position]
+      required:
+      - name
+      - content
+      - position
       properties:
-        type: { type: string, enum: [recipe, service, information] }
-        name: { type: string, minLength: 1, maxLength: 100 }
-        description: { type: [string, 'null'] }
-        instructions: { type: [string, 'null'] }
-        content: { oneOf: [{ type: object, minProperties: 1 }, { type: array, minItems: 1 }] }
-        position: { type: integer, minimum: 1 }
+        type:
+          type: string
+          default: information
+          description: Optional legacy category; new materials default to information.
+          enum:
+          - recipe
+          - service
+          - information
+        name: {type: string, minLength: 1, maxLength: 100}
+        description:
+          type:
+          - string
+          - 'null'
+        instructions:
+          type:
+          - string
+          - 'null'
+        content:
+          description: Ordered content blocks. Legacy text, steps and attachments are accepted. Files must be available in the collection scope.
+          oneOf:
+          - type: object
+            minProperties: 1
+            properties:
+              blocks:
+                type: array
+                minItems: 1
+                items: {$ref: '#/components/schemas/BlockInput'}
+          - {type: array, minItems: 1}
+        position: {type: integer, minimum: 1}
     KnowledgeItem:
       type: object
-      required: [id, collection_id, type, name, content, position]
+      required:
+      - id
+      - collection_id
+      - type
+      - name
+      - content
+      - position
       properties:
-        id: { $ref: '#/components/schemas/ID' }
-        collection_id: { $ref: '#/components/schemas/ID' }
-        type: { type: string, enum: [recipe, service, information] }
-        name: { type: string }
-        description: { type: [string, 'null'] }
-        instructions: { type: [string, 'null'] }
-        content: { oneOf: [{ type: object }, { type: array }] }
-        position: { type: integer }
+        id: {$ref: '#/components/schemas/ID'}
+        collection_id: {$ref: '#/components/schemas/ID'}
+        type:
+          type: string
+          enum:
+          - recipe
+          - service
+          - information
+        name: {type: string}
+        description:
+          type:
+          - string
+          - 'null'
+        instructions:
+          type:
+          - string
+          - 'null'
+        content:
+          oneOf:
+          - {type: object}
+          - {type: array}
+        position: {type: integer}
     KnowledgeItemList:
       type: object
       properties:
-        items: { type: array, items: { $ref: '#/components/schemas/KnowledgeItem' } }
-        limit: { type: integer }
-        offset: { type: integer }
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/KnowledgeItem'}
+        limit: {type: integer}
+        offset: {type: integer}
     BlockInput:
       type: object
       additionalProperties: false
-      required: [type, position, content]
+      required:
+      - type
+      - position
+      - content
       properties:
-        media_asset_id: { $ref: '#/components/schemas/ID' }
-        type: { type: string, enum: [text, video, image, file, list, checklist, quote, warning, recipe] }
-        position: { type: integer, minimum: 1 }
-        content: { type: object, minProperties: 1 }
+        id:
+          $ref: '#/components/schemas/ID'
+          description: ID of an existing element under the same parent. Omit for a new element.
+        media_asset_id: {$ref: '#/components/schemas/ID'}
+        type:
+          type: string
+          enum:
+          - text
+          - video
+          - image
+          - file
+          - list
+          - checklist
+          - quote
+          - warning
+          - recipe
+        position: {type: integer, minimum: 1}
+        content: {type: object, minProperties: 1}
     Block:
       allOf:
-        - { $ref: '#/components/schemas/BlockInput' }
-        - type: object
-          properties: { id: { $ref: '#/components/schemas/ID' } }
+      - {$ref: '#/components/schemas/BlockInput'}
+      - type: object
+        properties:
+          id: {$ref: '#/components/schemas/ID'}
     ModuleInput:
       type: object
       additionalProperties: false
-      required: [title, position, blocks]
+      required:
+      - title
+      - position
+      - blocks
       properties:
-        title: { type: string, maxLength: 50 }
-        description: { type: [string, 'null'] }
-        position: { type: integer, minimum: 1 }
-        blocks: { type: array, items: { $ref: '#/components/schemas/BlockInput' } }
+        id:
+          $ref: '#/components/schemas/ID'
+          description: ID of an existing element under the same parent. Omit for a new element.
+        title: {type: string, maxLength: 50}
+        description:
+          type:
+          - string
+          - 'null'
+        position: {type: integer, minimum: 1}
+        blocks:
+          type: array
+          items: {$ref: '#/components/schemas/BlockInput'}
     Module:
       allOf:
-        - { $ref: '#/components/schemas/ModuleInput' }
-        - type: object
-          properties:
-            id: { $ref: '#/components/schemas/ID' }
-            blocks: { type: array, items: { $ref: '#/components/schemas/Block' } }
+      - {$ref: '#/components/schemas/ModuleInput'}
+      - type: object
+        properties:
+          id: {$ref: '#/components/schemas/ID'}
+          blocks:
+            type: array
+            items: {$ref: '#/components/schemas/Block'}
     CourseInput:
       type: object
       additionalProperties: false
-      required: [title, category, modules]
+      required:
+      - title
+      - category
+      - modules
       properties:
-        title: { type: string, minLength: 1, maxLength: 100 }
-        description: { type: [string, 'null'] }
-        category: { type: string, enum: [mandatory, urgent, additional] }
-        duration: { type: [integer, 'null'], minimum: 1 }
-        modules: { type: array, items: { $ref: '#/components/schemas/ModuleInput' } }
+        title: {type: string, minLength: 1, maxLength: 100}
+        description:
+          type:
+          - string
+          - 'null'
+        category:
+          type: string
+          enum:
+          - mandatory
+          - urgent
+          - additional
+        duration:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          maximum: 2147483647
+        modules:
+          type: array
+          items: {$ref: '#/components/schemas/ModuleInput'}
+        subdivision_ids:
+          type: array
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/ID'}
+          description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
     Course:
       allOf:
-        - { $ref: '#/components/schemas/CourseInput' }
-        - type: object
-          required: [id, status, created_at, updated_at]
-          properties:
-            id: { $ref: '#/components/schemas/ID' }
-            status: { type: string, enum: [draft, published, archived] }
-            modules: { type: array, items: { $ref: '#/components/schemas/Module' } }
-            created_at: { $ref: '#/components/schemas/DateTime' }
-            updated_at: { $ref: '#/components/schemas/DateTime' }
+      - {$ref: '#/components/schemas/CourseInput'}
+      - type: object
+        required:
+        - id
+        - status
+        - created_at
+        - updated_at
+        properties:
+          id: {$ref: '#/components/schemas/ID'}
+          status:
+            type: string
+            enum:
+            - draft
+            - published
+            - archived
+          modules:
+            type: array
+            items: {$ref: '#/components/schemas/Module'}
+          created_at: {$ref: '#/components/schemas/DateTime'}
+          updated_at: {$ref: '#/components/schemas/DateTime'}
     CourseList:
       type: object
       properties:
-        items: { type: array, items: { $ref: '#/components/schemas/Course' } }
-        limit: { type: integer }
-        offset: { type: integer }
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Course'}
+        limit: {type: integer}
+        offset: {type: integer}
     OptionInput:
       type: object
       additionalProperties: false
-      required: [option_text, position, is_correct]
+      required:
+      - option_text
+      - position
+      - is_correct
       properties:
-        option_text: { type: string }
-        position: { type: integer, minimum: 1 }
-        is_correct: { type: boolean }
+        id:
+          $ref: '#/components/schemas/ID'
+          description: ID of an existing element under the same parent. Omit for a new element.
+        option_text: {type: string}
+        position: {type: integer, minimum: 1}
+        is_correct: {type: boolean}
     Option:
       allOf:
-        - { $ref: '#/components/schemas/OptionInput' }
-        - type: object
-          properties: { id: { $ref: '#/components/schemas/ID' } }
+      - {$ref: '#/components/schemas/OptionInput'}
+      - type: object
+        properties:
+          id: {$ref: '#/components/schemas/ID'}
     QuestionInput:
       type: object
       additionalProperties: false
-      required: [type, question_text, position, points, options]
+      required:
+      - type
+      - question_text
+      - position
+      - points
+      - options
       properties:
-        type: { type: string, enum: [single_choice, multiple_choice, free_text] }
-        question_text: { type: string }
-        explanation: { type: [string, 'null'] }
-        position: { type: integer, minimum: 1 }
-        points: { type: integer, minimum: 1 }
-        options: { type: array, items: { $ref: '#/components/schemas/OptionInput' } }
+        id:
+          $ref: '#/components/schemas/ID'
+          description: ID of an existing element under the same parent. Omit for a new element.
+        type:
+          type: string
+          enum:
+          - single_choice
+          - multiple_choice
+          - free_text
+        question_text: {type: string}
+        explanation:
+          type:
+          - string
+          - 'null'
+        position: {type: integer, minimum: 1}
+        points: {type: integer, minimum: 1, maximum: 2147483647}
+        options:
+          type: array
+          items: {$ref: '#/components/schemas/OptionInput'}
     Question:
       allOf:
-        - { $ref: '#/components/schemas/QuestionInput' }
-        - type: object
-          properties:
-            id: { $ref: '#/components/schemas/ID' }
-            options: { type: array, items: { $ref: '#/components/schemas/Option' } }
+      - {$ref: '#/components/schemas/QuestionInput'}
+      - type: object
+        properties:
+          id: {$ref: '#/components/schemas/ID'}
+          options:
+            type: array
+            items: {$ref: '#/components/schemas/Option'}
     ExamInput:
       type: object
       additionalProperties: false
-      required: [course_id, title, passing_score_percent, questions]
+      required:
+      - title
+      - passing_score_percent
+      - questions
       properties:
-        course_id: { $ref: '#/components/schemas/ID' }
-        title: { type: string, minLength: 1, maxLength: 50 }
-        description: { type: [string, 'null'] }
-        passing_score_percent: { type: integer, minimum: 1, maximum: 100 }
-        max_attempts: { type: [integer, 'null'], minimum: 1 }
-        time_limit_minutes: { type: [integer, 'null'], minimum: 1 }
-        shuffle_questions: { type: boolean, default: false }
-        shuffle_options: { type: boolean, default: false }
-        questions: { type: array, minItems: 1, items: { $ref: '#/components/schemas/QuestionInput' } }
+        course_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        title: {type: string, minLength: 1, maxLength: 50}
+        description:
+          type:
+          - string
+          - 'null'
+        passing_score_percent: {type: integer, minimum: 1, maximum: 100}
+        max_attempts:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          maximum: 2147483647
+        time_limit_minutes:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          maximum: 153722867
+        shuffle_questions: {type: boolean, default: false}
+        shuffle_options: {type: boolean, default: false, deprecated: true, description: Retained for compatibility; new saves always
+            set false.}
+        questions:
+          type: array
+          minItems: 1
+          items: {$ref: '#/components/schemas/QuestionInput'}
+        subdivision_ids:
+          type: array
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/ID'}
+          description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
+      description: course_id absent/null creates a standalone test. Linked tests inherit the exact course scope; course_id cannot be
+        changed.
     Exam:
       allOf:
-        - { $ref: '#/components/schemas/ExamInput' }
-        - type: object
-          required: [id, is_active, created_at, updated_at]
-          properties:
-            id: { $ref: '#/components/schemas/ID' }
-            is_active: { type: boolean }
-            questions: { type: array, items: { $ref: '#/components/schemas/Question' } }
-            created_at: { $ref: '#/components/schemas/DateTime' }
-            updated_at: { $ref: '#/components/schemas/DateTime' }
+      - {$ref: '#/components/schemas/ExamInput'}
+      - type: object
+        required:
+        - id
+        - is_active
+        - created_at
+        - updated_at
+        properties:
+          id: {$ref: '#/components/schemas/ID'}
+          is_active: {type: boolean}
+          questions:
+            type: array
+            items: {$ref: '#/components/schemas/Question'}
+          created_at: {$ref: '#/components/schemas/DateTime'}
+          updated_at: {$ref: '#/components/schemas/DateTime'}
     ExamList:
       type: object
       properties:
-        items: { type: array, items: { $ref: '#/components/schemas/Exam' } }
-        limit: { type: integer }
-        offset: { type: integer }
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Exam'}
+        limit: {type: integer}
+        offset: {type: integer}
     AssignmentInput:
       type: object
       additionalProperties: false
-      required: [course_id, target_type]
+      required:
+      - target_type
       properties:
-        course_id: { $ref: '#/components/schemas/ID' }
-        target_type: { type: string, enum: [organization, subdivision, user] }
-        subdivision_id: { $ref: '#/components/schemas/ID' }
-        user_id: { $ref: '#/components/schemas/ID' }
-        due_at: { type: [string, 'null'], format: date-time }
+        course_id: {$ref: '#/components/schemas/ID'}
+        target_type:
+          type: string
+          enum:
+          - organization
+          - subdivision
+          - user
+        subdivision_id: {$ref: '#/components/schemas/ID'}
+        user_id: {$ref: '#/components/schemas/ID'}
+        due_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        content_type:
+          type: string
+          enum:
+          - course
+          - exam
+          default: course
+        exam_id: {$ref: '#/components/schemas/ID'}
+      oneOf:
+      - required:
+        - course_id
+        not:
+          required:
+          - exam_id
+        properties:
+          content_type: {const: course}
+      - required:
+        - exam_id
+        - content_type
+        not:
+          required:
+          - course_id
+        properties:
+          content_type: {const: exam}
+      description: Owner can target organization/subdivision/user; admin only own subdivision or employee. A course automatically includes
+        its active linked exams.
     Assignment:
       type: object
       properties:
-        id: { $ref: '#/components/schemas/ID' }
-        course_id: { $ref: '#/components/schemas/ID' }
-        course_title: { type: string }
-        target_type: { type: string }
-        subdivision_id: { type: [string, 'null'], format: uuid }
-        user_id: { type: [string, 'null'], format: uuid }
-        status: { type: string }
-        assigned_at: { $ref: '#/components/schemas/DateTime' }
-        due_at: { type: [string, 'null'], format: date-time }
-        started_at: { type: [string, 'null'], format: date-time }
-        completed_at: { type: [string, 'null'], format: date-time }
+        id: {$ref: '#/components/schemas/ID'}
+        course_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        course_title: {type: string}
+        target_type: {type: string}
+        subdivision_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        user_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        status: {type: string}
+        assigned_at: {$ref: '#/components/schemas/DateTime'}
+        due_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        started_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        completed_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        content_type:
+          type: string
+          enum:
+          - course
+          - exam
+        exam_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        exam_title:
+          type:
+          - string
+          - 'null'
+        linked_exam_ids:
+          type: array
+          items: {$ref: '#/components/schemas/ID'}
     AssignmentList:
       type: object
       properties:
-        items: { type: array, items: { $ref: '#/components/schemas/Assignment' } }
-        limit: { type: integer }
-        offset: { type: integer }
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Assignment'}
+        limit: {type: integer}
+        offset: {type: integer}
     Summary:
       type: object
-      required: [employees, published_courses, active_exams, active_assignments, assigned_employees, assigned_trainings, completed_trainings, overdue_trainings, average_progress_percent, exam_pass_rate_percent]
+      required:
+      - employees
+      - published_courses
+      - active_exams
+      - active_assignments
+      - assigned_employees
+      - assigned_trainings
+      - completed_trainings
+      - overdue_trainings
+      - average_progress_percent
+      - exam_pass_rate_percent
       properties:
-        employees: { type: integer }
-        published_courses: { type: integer }
-        active_exams: { type: integer }
-        active_assignments: { type: integer }
-        assigned_employees: { type: integer }
-        assigned_trainings: { type: integer }
-        completed_trainings: { type: integer }
-        overdue_trainings: { type: integer }
-        average_progress_percent: { type: integer }
-        exam_pass_rate_percent: { type: integer }
+        employees: {type: integer}
+        published_courses: {type: integer}
+        active_exams: {type: integer}
+        active_assignments: {type: integer}
+        assigned_employees: {type: integer}
+        assigned_trainings: {type: integer}
+        completed_trainings: {type: integer}
+        overdue_trainings: {type: integer}
+        average_progress_percent: {type: integer}
+        exam_pass_rate_percent: {type: integer}
     Analytics:
       type: object
       properties:
-        summary: { $ref: '#/components/schemas/Summary' }
+        summary: {$ref: '#/components/schemas/Summary'}
         daily_activity:
           type: array
           items:
             type: object
             properties:
-              date: { type: string, format: date }
-              courses_completed: { type: integer }
-              exams_passed: { type: integer }
-              exams_failed: { type: integer }
+              date: {type: string, format: date}
+              courses_completed: {type: integer}
+              exams_passed: {type: integer}
+              exams_failed: {type: integer}
+        bottlenecks:
+          type: array
+          items:
+            type: object
+            properties:
+              step_id: {$ref: '#/components/schemas/ID'}
+              enrollment_id: {$ref: '#/components/schemas/ID'}
+              employee_name: {type: string}
+              program_title: {type: string}
+              step_title: {type: string}
+              status: {type: string}
+              due_at: {$ref: '#/components/schemas/DateTime'}
+        weak_questions:
+          type: array
+          items:
+            type: object
+            properties:
+              exam_id: {$ref: '#/components/schemas/ID'}
+              question_id: {$ref: '#/components/schemas/ID'}
+              exam_title: {type: string}
+              question_text: {type: string}
+              answers: {type: integer}
+              incorrect_answers: {type: integer}
+              error_percent: {type: number}
     ReportRow:
       type: object
       properties:
-        user_id: { $ref: '#/components/schemas/ID' }
-        employee_name: { type: string }
-        subdivision_id: { $ref: '#/components/schemas/ID' }
-        course_id: { $ref: '#/components/schemas/ID' }
-        course_title: { type: string }
-        assigned_at: { $ref: '#/components/schemas/DateTime' }
-        due_at: { type: [string, 'null'], format: date-time }
-        progress_status: { type: string }
-        progress_percent: { type: integer }
-        completed_at: { type: [string, 'null'], format: date-time }
-        exam_status: { type: [string, 'null'] }
-        exam_score_percent: { type: [integer, 'null'] }
-        exam_finished_at: { type: [string, 'null'], format: date-time }
+        user_id: {$ref: '#/components/schemas/ID'}
+        employee_name: {type: string}
+        subdivision_id: {$ref: '#/components/schemas/ID'}
+        course_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        course_title: {type: string}
+        assigned_at: {$ref: '#/components/schemas/DateTime'}
+        due_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        progress_status: {type: string}
+        progress_percent: {type: integer}
+        completed_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        exam_status:
+          type:
+          - string
+          - 'null'
+        exam_score_percent:
+          type:
+          - integer
+          - 'null'
+        exam_finished_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        exam_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        content_type:
+          type: string
+          enum:
+          - course
+          - exam
     Report:
       type: object
       properties:
-        items: { type: array, items: { $ref: '#/components/schemas/ReportRow' } }
-        total: { type: integer }
-        limit: { type: integer }
-        offset: { type: integer }
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ReportRow'}
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}
     ExamResultRow:
       type: object
       properties:
-        attempt_id: { $ref: '#/components/schemas/ID' }
-        user_id: { $ref: '#/components/schemas/ID' }
-        employee_name: { type: string }
-        subdivision_id: { $ref: '#/components/schemas/ID' }
-        course_id: { $ref: '#/components/schemas/ID' }
-        course_title: { type: string }
-        exam_id: { $ref: '#/components/schemas/ID' }
-        exam_title: { type: string }
-        status: { type: string }
-        attempt_number: { type: integer }
-        score_points: { type: [integer, 'null'] }
-        score_percent: { type: [integer, 'null'] }
-        is_final: { type: boolean }
-        started_at: { $ref: '#/components/schemas/DateTime' }
-        finished_at: { type: [string, 'null'], format: date-time }
+        attempt_id: {$ref: '#/components/schemas/ID'}
+        user_id: {$ref: '#/components/schemas/ID'}
+        employee_name: {type: string}
+        subdivision_id: {$ref: '#/components/schemas/ID'}
+        course_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        course_title: {type: string}
+        exam_id: {$ref: '#/components/schemas/ID'}
+        exam_title: {type: string}
+        status: {type: string}
+        attempt_number: {type: integer}
+        score_points:
+          type:
+          - integer
+          - 'null'
+        score_percent:
+          type:
+          - integer
+          - 'null'
+        is_final: {type: boolean}
+        started_at: {$ref: '#/components/schemas/DateTime'}
+        finished_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
     ExamResults:
       type: object
       properties:
-        items: { type: array, items: { $ref: '#/components/schemas/ExamResultRow' } }
-        total: { type: integer }
-        limit: { type: integer }
-        offset: { type: integer }
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ExamResultRow'}
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}
     Settings:
       type: object
-      required: [organization_id, locale, timezone, email_notifications, in_app_notifications]
+      required:
+      - organization_id
+      - locale
+      - timezone
+      - email_notifications
+      - in_app_notifications
       properties:
-        organization_id: { $ref: '#/components/schemas/ID' }
-        locale: { type: string }
-        timezone: { type: string }
-        email_notifications: { type: boolean }
-        in_app_notifications: { type: boolean }
+        organization_id: {$ref: '#/components/schemas/ID'}
+        locale: {type: string}
+        timezone: {type: string}
+        email_notifications: {type: boolean}
+        in_app_notifications: {type: boolean}
     SettingsPatch:
       type: object
       additionalProperties: false
       minProperties: 1
       properties:
-        locale: { type: string }
-        timezone: { type: string }
-        email_notifications: { type: boolean }
-        in_app_notifications: { type: boolean }
+        locale: {type: string}
+        timezone: {type: string}
+        email_notifications: {type: boolean}
+        in_app_notifications: {type: boolean}
+    PlatformOrganization:
+      allOf:
+      - {$ref: '#/components/schemas/Organization'}
+      - type: object
+        properties:
+          owner:
+            oneOf:
+            - type: object
+              required:
+              - id
+              - first_name
+              - last_name
+              - email
+              - login
+              - status
+              properties:
+                id: {$ref: '#/components/schemas/ID'}
+                first_name: {type: string}
+                last_name: {type: string}
+                email: {type: string, format: email}
+                login: {type: string}
+                status: {type: string}
+            - {type: 'null'}
+    PlatformOrganizationInput:
+      type: object
+      additionalProperties: false
+      required:
+      - organization
+      - owner
+      properties:
+        organization: {$ref: '#/components/schemas/OrganizationInput'}
+        owner: {$ref: '#/components/schemas/InitialOwnerInput'}
+    PlatformOrganizations:
+      type: object
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/PlatformOrganization'}
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}

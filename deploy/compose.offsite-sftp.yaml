@@ -1,0 +1,18 @@
+# Set RESTIC_REPOSITORY=sftp:backup@backup.example.net:/srv/lms-restic in production env.
+# Use a dedicated append-restricted backup account and verify its host key out of band.
+x-sftp-environment: &sftp-environment
+  RESTIC_SFTP_KEY_FILE: /run/secrets/offsite_ssh_key
+  RESTIC_SFTP_KNOWN_HOSTS_FILE: /run/secrets/offsite_known_hosts
+services:
+  tools:
+    environment: *sftp-environment
+    secrets: [offsite_ssh_key, offsite_known_hosts]
+  backup:
+    environment: *sftp-environment
+    secrets: [offsite_ssh_key, offsite_known_hosts]
+  migrate:
+    environment: *sftp-environment
+    secrets: [offsite_ssh_key, offsite_known_hosts]
+secrets:
+  offsite_ssh_key: {file: '${SECRETS_DIR:-./secrets}/offsite_ssh_key'}
+  offsite_known_hosts: {file: '${SECRETS_DIR:-./secrets}/offsite_known_hosts'}

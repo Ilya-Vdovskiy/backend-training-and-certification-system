@@ -1,6 +1,7 @@
 package exam
 
 import (
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
 	"net/http"
 	"strconv"
 
@@ -38,9 +39,14 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		courseID = &id
 	}
+	status, valid := resourcescope.ArchiveStatus(r.URL.Query().Get("status"))
+	if !valid {
+		writeError(w, 400, "invalid status")
+		return
+	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	items, err := h.listRows(ctx, p.OrganizationID, courseID, limit, offset)
+	items, err := h.listRows(ctx, p, courseID, limit, offset, status)
 	if err != nil {
 		respondDB(w, err)
 		return
@@ -58,7 +64,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	item, err := h.load(ctx, p.OrganizationID, id)
+	item, err := h.load(ctx, p, id)
 	if err != nil {
 		respondDB(w, err)
 		return
@@ -76,7 +82,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	item, err := h.save(ctx, p.OrganizationID, p.UserID, input, true)
+	item, err := h.save(ctx, p, p.UserID, input, true)
 	if err != nil {
 		respondDB(w, err)
 		return
@@ -98,7 +104,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	item, err := h.save(ctx, p.OrganizationID, id, input, false)
+	item, err := h.save(ctx, p, id, input, false)
 	if err != nil {
 		respondDB(w, err)
 		return
@@ -118,7 +124,7 @@ func (h *Handler) active(w http.ResponseWriter, r *http.Request, active bool) {
 	}
 	ctx, cancel := contextTimeout(r)
 	defer cancel()
-	item, err := h.changeActive(ctx, p.OrganizationID, id, active)
+	item, err := h.changeActive(ctx, p, id, active)
 	if err != nil {
 		respondDB(w, err)
 		return

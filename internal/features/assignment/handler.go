@@ -20,34 +20,41 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-type Handler struct{ pool core_postgres_pool.Pool }
+type Handler struct {
+	pool core_postgres_pool.TransactionalPool
+}
 
-func NewHandler(pool core_postgres_pool.Pool) *Handler { return &Handler{pool: pool} }
-
+func NewHandler(pool core_postgres_pool.TransactionalPool) *Handler { return &Handler{pool: pool} }
 func (h *Handler) Routes() []core_http_server.Route {
 	return []core_http_server.Route{
 		{Method: http.MethodGet, Path: "/admin/assignments", Handler: h.List},
 		{Method: http.MethodPost, Path: "/admin/assignments", Handler: h.Create},
 		{Method: http.MethodPost, Path: "/admin/assignments/{id}/cancel", Handler: h.Cancel},
+		{Method: http.MethodDelete, Path: "/admin/assignments/{id}", Handler: h.Delete},
 	}
 }
 
 type Assignment struct {
-	ID            string     `json:"id"`
-	CourseID      string     `json:"course_id"`
-	CourseTitle   string     `json:"course_title"`
-	TargetType    string     `json:"target_type"`
-	SubdivisionID *string    `json:"subdivision_id"`
-	UserID        *string    `json:"user_id"`
-	Status        string     `json:"status"`
-	AssignedAt    time.Time  `json:"assigned_at"`
-	DueAt         *time.Time `json:"due_at"`
-	StartedAt     *time.Time `json:"started_at"`
-	CompletedAt   *time.Time `json:"completed_at"`
+	ID            string      `json:"id"`
+	ContentType   string      `json:"content_type"`
+	CourseID      *string     `json:"course_id"`
+	CourseTitle   string      `json:"course_title"`
+	ExamID        *string     `json:"exam_id"`
+	ExamTitle     *string     `json:"exam_title"`
+	LinkedExamIDs []uuid.UUID `json:"linked_exam_ids"`
+	TargetType    string      `json:"target_type"`
+	SubdivisionID *string     `json:"subdivision_id"`
+	UserID        *string     `json:"user_id"`
+	Status        string      `json:"status"`
+	AssignedAt    time.Time   `json:"assigned_at"`
+	DueAt         *time.Time  `json:"due_at"`
+	StartedAt     *time.Time  `json:"started_at"`
+	CompletedAt   *time.Time  `json:"completed_at"`
 }
-
 type createRequest struct {
+	ContentType   string     `json:"content_type"`
 	CourseID      string     `json:"course_id"`
+	ExamID        string     `json:"exam_id"`
 	TargetType    string     `json:"target_type"`
 	SubdivisionID *string    `json:"subdivision_id"`
 	UserID        *string    `json:"user_id"`
@@ -55,36 +62,42 @@ type createRequest struct {
 }
 
 func (r createRequest) validate() (uuid.UUID, *uuid.UUID, *uuid.UUID, bool) {
-	courseID, err := uuid.Parse(r.CourseID)
-	if err != nil || courseID == uuid.Nil {
+	raw := r.CourseID
+	switch r.ContentType {
+	case "", "course":
+		if r.ExamID != "" {
+			return uuid.Nil, nil, nil, false
+		}
+	case "exam":
+		if r.CourseID != "" {
+			return uuid.Nil, nil, nil, false
+		}
+		raw = r.ExamID
+	default:
+		return uuid.Nil, nil, nil, false
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil || id == uuid.Nil {
 		return uuid.Nil, nil, nil, false
 	}
 	switch r.TargetType {
 	case "organization":
-		return courseID, nil, nil, r.SubdivisionID == nil && r.UserID == nil
+		return id, nil, nil, r.SubdivisionID == nil && r.UserID == nil
 	case "subdivision":
 		if r.SubdivisionID == nil || r.UserID != nil {
 			return uuid.Nil, nil, nil, false
 		}
-		id, err := uuid.Parse(*r.SubdivisionID)
-		if err != nil || id == uuid.Nil {
-			return uuid.Nil, nil, nil, false
-		}
-		return courseID, &id, nil, true
+		sid, e := uuid.Parse(*r.SubdivisionID)
+		return id, &sid, nil, e == nil && sid != uuid.Nil
 	case "user":
 		if r.UserID == nil || r.SubdivisionID != nil {
 			return uuid.Nil, nil, nil, false
 		}
-		id, err := uuid.Parse(*r.UserID)
-		if err != nil || id == uuid.Nil {
-			return uuid.Nil, nil, nil, false
-		}
-		return courseID, nil, &id, true
-	default:
-		return uuid.Nil, nil, nil, false
+		uid, e := uuid.Parse(*r.UserID)
+		return id, nil, &uid, e == nil && uid != uuid.Nil
 	}
+	return uuid.Nil, nil, nil, false
 }
-
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	p, ok := adminPrincipal(w, r)
 	if !ok {
@@ -92,65 +105,130 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
-		writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+		writeError(w, 415, "Content-Type must be application/json")
 		return
 	}
 	var req createRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		writeError(w, 400, "invalid JSON body")
 		return
 	}
 	if decoder.Decode(new(any)) != io.EOF {
-		writeError(w, http.StatusBadRequest, "expected one JSON object")
+		writeError(w, 400, "expected one JSON object")
 		return
 	}
-	courseID, subdivisionID, userID, valid := req.validate()
-	if !valid || (req.DueAt != nil && !req.DueAt.After(time.Now())) {
-		writeError(w, http.StatusBadRequest, "invalid assignment target, course or due_at")
+	contentID, subdivisionID, userID, valid := req.validate()
+	if !valid || req.DueAt != nil && !req.DueAt.After(time.Now()) {
+		writeError(w, 400, "invalid assignment target, content or due_at")
+		return
+	}
+	if req.ContentType == "" {
+		req.ContentType = "course"
+	}
+	if p.Role == "admin" && (req.TargetType == "organization" || subdivisionID != nil && !p.CanAccessSubdivision(*subdivisionID)) {
+		writeError(w, 403, "assignment target outside permitted subdivisions")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	const query = `
-		INSERT INTO lmsapp.course_assignments (organization_id, course_id, subdivision_id, user_id, due_at)
-		SELECT $1::uuid, c.id, $3::uuid, $4::uuid, $5::timestamptz
-		FROM lmsapp.courses c
-		WHERE c.id = $2::uuid AND c.organization_id = $1::uuid AND c.status = 'published'
-		  AND ($3::uuid IS NULL OR EXISTS (
-		      SELECT 1 FROM lmsapp.subdivisions s
-		      WHERE s.id = $3::uuid AND s.organization_id = $1::uuid AND s.is_active))
-		  AND ($4::uuid IS NULL OR EXISTS (
-		      SELECT 1 FROM lmsapp.users u
-		      WHERE u.id = $4::uuid AND u.organization_id = $1::uuid
-		        AND u.role = 'employee' AND u.status <> 'archived'))
-		RETURNING id::text`
-	var id string
-	err = h.pool.QueryRow(ctx, query, p.OrganizationID.String(), courseID.String(), uuidArg(subdivisionID), uuidArg(userID), req.DueAt).Scan(&id)
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		writeError(w, 503, "service unavailable")
+		return
+	}
+	defer tx.Rollback(ctx)
+	// All learning mutations lock the parent course before its linked exam. A
+	// subsequent statement then observes the committed scope after waiting.
+	if req.ContentType == "course" {
+		var locked uuid.UUID
+		err = tx.QueryRow(ctx, `SELECT id FROM lmsapp.courses WHERE organization_id=$1 AND id=$2 FOR UPDATE`, p.OrganizationID, contentID).Scan(&locked)
+	} else {
+		var parent *uuid.UUID
+		err = tx.QueryRow(ctx, `SELECT course_id FROM lmsapp.exams WHERE organization_id=$1 AND id=$2`, p.OrganizationID, contentID).Scan(&parent)
+		if err == nil && parent != nil {
+			var locked uuid.UUID
+			err = tx.QueryRow(ctx, `SELECT id FROM lmsapp.courses WHERE organization_id=$1 AND id=$2 FOR UPDATE`, p.OrganizationID, parent).Scan(&locked)
+		}
+		if err == nil {
+			var locked uuid.UUID
+			err = tx.QueryRow(ctx, `SELECT id FROM lmsapp.exams WHERE organization_id=$1 AND id=$2 FOR UPDATE`, p.OrganizationID, contentID).Scan(&locked)
+		}
+	}
 	if err != nil {
 		if errors.Is(err, core_postgres_pool.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "published course or target not found")
+			writeError(w, 404, "learning content not found")
+		} else {
+			slog.Error("lock assignment content", "error", err)
+			writeError(w, 503, "service unavailable")
+		}
+		return
+	}
+	if userID != nil {
+		var locked uuid.UUID
+		err = tx.QueryRow(ctx, `SELECT id FROM lmsapp.users WHERE organization_id=$1 AND id=$2 FOR SHARE`, p.OrganizationID, userID).Scan(&locked)
+	}
+	if err == nil && subdivisionID != nil {
+		var locked uuid.UUID
+		err = tx.QueryRow(ctx, `SELECT id FROM lmsapp.subdivisions WHERE organization_id=$1 AND id=$2 FOR SHARE`, p.OrganizationID, subdivisionID).Scan(&locked)
+	}
+	if err != nil {
+		if errors.Is(err, core_postgres_pool.ErrNoRows) {
+			writeError(w, 404, "assignment target not found")
+		} else {
+			writeError(w, 503, "service unavailable")
+		}
+		return
+	}
+	const query = `
+ INSERT INTO lmsapp.course_assignments(organization_id,course_id,exam_id,subdivision_id,user_id,due_at)
+ SELECT $1::uuid,CASE WHEN $6='course' THEN $2::uuid END,CASE WHEN $6='exam' THEN $2::uuid END,$3::uuid,$4::uuid,$5::timestamptz
+ WHERE EXISTS(
+  SELECT 1 FROM (
+   SELECT c.id FROM lmsapp.courses c WHERE c.organization_id=$1 AND c.id=$2 AND c.status='published' AND $6='course'
+   UNION ALL SELECT e.id FROM lmsapp.exams e WHERE e.organization_id=$1 AND e.id=$2 AND e.is_active AND $6='exam' AND (e.course_id IS NULL OR EXISTS(SELECT 1 FROM lmsapp.courses parent WHERE parent.organization_id=e.organization_id AND parent.id=e.course_id AND parent.status='published'))
+  ) content
+ )
+ AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM lmsapp.subdivisions s WHERE s.id=$3 AND s.organization_id=$1 AND s.is_active AND s.archived_at IS NULL))
+ AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM lmsapp.users u WHERE u.id=$4 AND u.organization_id=$1 AND u.role='employee' AND u.status<>'archived' AND (NOT $7::boolean OR u.subdivision_id=ANY($8::uuid[]))))
+ AND (NOT $7::boolean OR $3::uuid=ANY($8::uuid[]) OR $4::uuid IS NOT NULL)
+ AND (
+  NOT EXISTS(SELECT 1 FROM lmsapp.course_subdivisions cs WHERE cs.organization_id=$1 AND cs.course_id=$2 AND $6='course') AND NOT EXISTS(SELECT 1 FROM lmsapp.exam_subdivisions es WHERE es.organization_id=$1 AND es.exam_id=$2 AND $6='exam')
+  OR EXISTS(SELECT 1 FROM (
+   SELECT cs.subdivision_id FROM lmsapp.course_subdivisions cs WHERE cs.organization_id=$1 AND cs.course_id=$2 AND $6='course'
+   UNION ALL SELECT es.subdivision_id FROM lmsapp.exam_subdivisions es WHERE es.organization_id=$1 AND es.exam_id=$2 AND $6='exam'
+  ) scope WHERE scope.subdivision_id=COALESCE($3::uuid,(SELECT subdivision_id FROM lmsapp.users WHERE organization_id=$1 AND id=$4::uuid)))
+ ) RETURNING id::text`
+	var id string
+	err = tx.QueryRow(ctx, query, p.OrganizationID, contentID, uuidArg(subdivisionID), uuidArg(userID), req.DueAt, req.ContentType, p.Role == "admin", p.ScopeIDs()).Scan(&id)
+	if err != nil {
+		if errors.Is(err, core_postgres_pool.ErrNoRows) {
+			writeError(w, 404, "available course, active exam or permitted target not found")
 			return
 		}
-		var pgerr *pgconn.PgError
-		if errors.As(err, &pgerr) && pgerr.Code == "23505" {
-			writeError(w, http.StatusConflict, "active assignment already exists")
+		var pe *pgconn.PgError
+		if errors.As(err, &pe) && pe.Code == "23505" {
+			writeError(w, 409, "active assignment already exists")
 			return
 		}
 		slog.Error("create assignment", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal server error")
+		writeError(w, 500, "internal server error")
 		return
 	}
-	assignment, err := h.get(ctx, p.OrganizationID.String(), id)
+	if err = tx.Commit(ctx); err != nil {
+		slog.Error("commit assignment", "error", err)
+		writeError(w, 503, "service unavailable")
+		return
+	}
+	item, err := h.get(ctx, p, id)
 	if err != nil {
 		slog.Error("load created assignment", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal server error")
+		writeError(w, 500, "internal server error")
 		return
 	}
-	writeJSON(w, http.StatusCreated, assignment)
+	writeJSON(w, 201, item)
 }
-
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	p, ok := adminPrincipal(w, r)
 	if !ok {
@@ -158,42 +236,41 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	limit, offset, ok := pagination(r)
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid limit or offset")
+		writeError(w, 400, "invalid limit or offset")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
 	var total int
-	if err := h.pool.QueryRow(ctx, `SELECT count(*) FROM lmsapp.course_assignments WHERE organization_id = $1::uuid`, p.OrganizationID.String()).Scan(&total); err != nil {
+	if err := h.pool.QueryRow(ctx, `SELECT count(*) FROM lmsapp.course_assignments a WHERE a.organization_id=$1`+assignmentScope, p.OrganizationID, p.Role == "admin", p.ScopeIDs()).Scan(&total); err != nil {
 		slog.Error("count assignments", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal server error")
+		writeError(w, 500, "internal server error")
 		return
 	}
-	rows, err := h.pool.Query(ctx, assignmentSelect+` ORDER BY a.assigned_at DESC, a.id DESC LIMIT $2 OFFSET $3`, p.OrganizationID.String(), limit, offset)
+	rows, err := h.pool.Query(ctx, assignmentSelect+assignmentScope+` ORDER BY a.assigned_at DESC,a.id DESC LIMIT $4 OFFSET $5`, p.OrganizationID, p.Role == "admin", p.ScopeIDs(), limit, offset)
 	if err != nil {
 		slog.Error("list assignments", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal server error")
+		writeError(w, 500, "internal server error")
 		return
 	}
 	defer rows.Close()
-	items := make([]Assignment, 0)
+	items := []Assignment{}
 	for rows.Next() {
-		item, err := scanAssignment(rows)
-		if err != nil {
-			slog.Error("scan assignment", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal server error")
+		item, e := scanAssignment(rows)
+		if e != nil {
+			slog.Error("scan assignment", "error", e)
+			writeError(w, 500, "internal server error")
 			return
 		}
 		items = append(items, item)
 	}
-	if err := rows.Err(); err != nil {
+	if err = rows.Err(); err != nil {
 		slog.Error("iterate assignments", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal server error")
+		writeError(w, 500, "internal server error")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
+	writeJSON(w, 200, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
 }
-
 func (h *Handler) Cancel(w http.ResponseWriter, r *http.Request) {
 	p, ok := adminPrincipal(w, r)
 	if !ok {
@@ -201,50 +278,88 @@ func (h *Handler) Cancel(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil || id == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "invalid assignment id")
+		writeError(w, 400, "invalid assignment id")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	tag, err := h.pool.Exec(ctx, `UPDATE lmsapp.course_assignments SET status = 'cancelled' WHERE id = $1::uuid AND organization_id = $2::uuid AND status IN ('assigned', 'in_progress', 'overdue')`, id.String(), p.OrganizationID.String())
+	tag, err := h.pool.Exec(ctx, `UPDATE lmsapp.course_assignments a SET status='cancelled' WHERE a.organization_id=$1 AND a.id=$4 AND a.status IN ('assigned','in_progress','overdue')`+assignmentScope, p.OrganizationID, p.Role == "admin", p.ScopeIDs(), id)
 	if err != nil {
 		slog.Error("cancel assignment", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal server error")
+		writeError(w, 500, "internal server error")
 		return
 	}
 	if tag.RowsAffected() == 0 {
 		var status string
-		err := h.pool.QueryRow(ctx, `SELECT status::text FROM lmsapp.course_assignments WHERE id = $1::uuid AND organization_id = $2::uuid`, id.String(), p.OrganizationID.String()).Scan(&status)
+		err = h.pool.QueryRow(ctx, `SELECT a.status::text FROM lmsapp.course_assignments a WHERE a.organization_id=$1 AND a.id=$4`+assignmentScope, p.OrganizationID, p.Role == "admin", p.ScopeIDs(), id).Scan(&status)
 		if errors.Is(err, core_postgres_pool.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "assignment not found")
+			writeError(w, 404, "assignment not found")
 		} else if err != nil {
 			slog.Error("load assignment status", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal server error")
+			writeError(w, 500, "internal server error")
 		} else {
-			writeError(w, http.StatusConflict, "assignment cannot be cancelled")
+			writeError(w, 409, "assignment cannot be cancelled")
 		}
 		return
 	}
-	item, err := h.get(ctx, p.OrganizationID.String(), id.String())
+	item, err := h.get(ctx, p, id.String())
 	if err != nil {
 		slog.Error("load cancelled assignment", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal server error")
+		writeError(w, 500, "internal server error")
 		return
 	}
-	writeJSON(w, http.StatusOK, item)
+	writeJSON(w, 200, item)
 }
 
-const assignmentSelect = `
-	SELECT a.id::text, a.course_id::text, c.title,
-		CASE WHEN a.user_id IS NOT NULL THEN 'user' WHEN a.subdivision_id IS NOT NULL THEN 'subdivision' ELSE 'organization' END,
-		a.subdivision_id::text, a.user_id::text, a.status::text,
-		a.assigned_at, a.due_at, a.started_at, a.completed_at
-	FROM lmsapp.course_assignments a
-	JOIN lmsapp.courses c ON c.id = a.course_id AND c.organization_id = a.organization_id
-	WHERE a.organization_id = $1::uuid`
+func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
+	p, ok := adminPrincipal(w, r)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil || id == uuid.Nil {
+		writeError(w, 400, "invalid assignment id")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
+	defer cancel()
+	// Retain the assignment ID for enrollment steps that refer to it.
+	tag, err := h.pool.Exec(ctx, `UPDATE lmsapp.course_assignments a SET deleted_at=now() WHERE a.organization_id=$1 AND a.id=$4 AND a.status='cancelled'`+assignmentScope, p.OrganizationID, p.Role == "admin", p.ScopeIDs(), id)
+	if err != nil {
+		slog.Error("delete assignment", "error", err)
+		writeError(w, 500, "internal server error")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		var exists bool
+		err := h.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.course_assignments a WHERE a.organization_id=$1 AND a.id=$4`+assignmentScope+`)`, p.OrganizationID, p.Role == "admin", p.ScopeIDs(), id).Scan(&exists)
+		if err != nil {
+			slog.Error("load assignment for deletion", "error", err)
+			writeError(w, 500, "internal server error")
+		} else if exists {
+			writeError(w, 409, "cancel assignment before deleting it")
+		} else {
+			writeError(w, 404, "assignment not found")
+		}
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
 
-func (h *Handler) get(ctx context.Context, organizationID, id string) (Assignment, error) {
-	return scanAssignment(h.pool.QueryRow(ctx, assignmentSelect+` AND a.id = $2::uuid`, organizationID, id))
+const assignmentScope = ` AND a.deleted_at IS NULL AND (NOT $2::boolean OR a.subdivision_id=ANY($3::uuid[]) OR EXISTS(SELECT 1 FROM lmsapp.users target WHERE target.organization_id=a.organization_id AND target.id=a.user_id AND target.subdivision_id=ANY($3::uuid[])))`
+const assignmentSelect = `
+ SELECT a.id::text,a.course_id::text,COALESCE(c.title,''),
+ CASE WHEN a.user_id IS NOT NULL THEN 'user' WHEN a.subdivision_id IS NOT NULL THEN 'subdivision' ELSE 'organization' END,
+ a.subdivision_id::text,a.user_id::text,a.status::text,a.assigned_at,a.due_at,a.started_at,a.completed_at,
+ CASE WHEN a.exam_id IS NULL THEN 'course' ELSE 'exam' END,a.exam_id::text,e.title,
+ ARRAY(SELECT linked.id FROM lmsapp.exams linked WHERE linked.organization_id=a.organization_id AND linked.course_id=a.course_id AND linked.is_active ORDER BY linked.id)
+ FROM lmsapp.course_assignments a
+ LEFT JOIN lmsapp.courses c ON c.id=a.course_id AND c.organization_id=a.organization_id
+ LEFT JOIN lmsapp.exams e ON e.id=a.exam_id AND e.organization_id=a.organization_id
+ WHERE a.organization_id=$1::uuid`
+
+func (h *Handler) get(ctx context.Context, p core_auth.Principal, id string) (Assignment, error) {
+	return scanAssignment(h.pool.QueryRow(ctx, assignmentSelect+assignmentScope+` AND a.id=$4::uuid`, p.OrganizationID, p.Role == "admin", p.ScopeIDs(), id))
 }
 
 type scanner interface{ Scan(...any) error }
@@ -253,7 +368,7 @@ func scanAssignment(row scanner) (Assignment, error) {
 	var item Assignment
 	var subdivision, user sql.NullString
 	var due, started, completed sql.NullTime
-	err := row.Scan(&item.ID, &item.CourseID, &item.CourseTitle, &item.TargetType, &subdivision, &user, &item.Status, &item.AssignedAt, &due, &started, &completed)
+	err := row.Scan(&item.ID, &item.CourseID, &item.CourseTitle, &item.TargetType, &subdivision, &user, &item.Status, &item.AssignedAt, &due, &started, &completed, &item.ContentType, &item.ExamID, &item.ExamTitle, &item.LinkedExamIDs)
 	if err != nil {
 		return Assignment{}, err
 	}
@@ -288,7 +403,7 @@ func adminPrincipal(w http.ResponseWriter, r *http.Request) (core_auth.Principal
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return core_auth.Principal{}, false
 	}
-	if !core_auth.CanManage(p.Role) {
+	if p.Role != "owner" && p.Role != "admin" {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return core_auth.Principal{}, false
 	}

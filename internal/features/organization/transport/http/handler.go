@@ -15,6 +15,8 @@ import (
 
 	core_auth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
 	core_http_server "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/transport/http/server"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/adminapi"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
 	core_postgres_pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -58,23 +60,23 @@ const columns = `id, name, email, city, street, house_number, venue_type, logo_u
 func (h *Handler) Routes() []core_http_server.Route {
 	return []core_http_server.Route{
 		core_http_server.NewRoute(http.MethodGet, "/admin/organizations", h.list),
-		core_http_server.NewRoute(http.MethodPost, "/admin/organizations", h.create),
+		core_http_server.NewRoute(http.MethodGet, "/platform/organizations", h.platformList),
+		core_http_server.NewRoute(http.MethodPost, "/platform/organizations", h.platformCreate),
+		core_http_server.NewRoute(http.MethodPost, "/platform/organizations/{id}/owner", h.initialOwner),
+		core_http_server.NewRoute(http.MethodPost, "/platform/organizations/{id}/restore", h.platformRestore),
 		core_http_server.NewRoute(http.MethodGet, "/admin/organizations/{id}", h.get),
 		core_http_server.NewRoute(http.MethodPatch, "/admin/organizations/{id}", h.patch),
-		core_http_server.NewRoute(http.MethodDelete, "/admin/organizations/{id}", h.deactivate),
-		core_http_server.NewRoute(http.MethodPost, "/admin/organizations/{id}/activate", h.activate),
-		core_http_server.NewRoute(http.MethodPost, "/admin/organizations/{id}/initial-admin", h.initialAdmin),
 	}
 }
 
 func principal(r *http.Request) (core_auth.Principal, bool) {
 	p, ok := core_auth.FromContext(r.Context())
-	return p, ok && core_auth.CanManage(p.Role)
+	return p, ok && (p.Role == "owner" || p.Role == "super_admin")
 }
 
 func parseID(r *http.Request, p core_auth.Principal) (uuid.UUID, bool) {
 	id, err := uuid.Parse(r.PathValue("id"))
-	return id, err == nil && (p.Role == "super_admin" || id == p.OrganizationID)
+	return id, err == nil && p.Role == "owner" && id == p.OrganizationID
 }
 
 func scan(row core_postgres_pool.Row) (Organization, error) {
@@ -127,7 +129,8 @@ func valid(in input) bool {
 	}
 	if in.LogoURL != nil {
 		u, err := url.Parse(*in.LogoURL)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		_, uploaded := adminapi.UploadedAssetID(*in.LogoURL)
+		if !uploaded && (err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil) {
 			return false
 		}
 	}
@@ -147,7 +150,7 @@ func valid(in input) bool {
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	p, ok := principal(r)
-	if !ok {
+	if !ok || p.Role != "owner" {
 		fail(w, http.StatusForbidden)
 		return
 	}
@@ -200,7 +203,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	p, ok := principal(r)
-	if !ok {
+	if !ok || p.Role != "owner" {
 		fail(w, 403)
 		return
 	}
@@ -223,34 +226,9 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	write(w, 200, o)
 }
 
-func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
-	p, ok := principal(r)
-	if !ok || p.Role != "super_admin" {
-		fail(w, 403)
-		return
-	}
-	var in input
-	if decode(r, &in) != nil || !valid(in) {
-		fail(w, 400)
-		return
-	}
-	ctx, cancel := h.context(r)
-	defer cancel()
-	o, err := scan(h.pool.QueryRow(ctx, `INSERT INTO lmsapp.organizations(name,email,city,street,house_number,venue_type,logo_url,phone_number) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING `+columns, in.Name, strings.ToLower(in.Email), in.City, in.Street, in.HouseNumber, in.VenueType, in.LogoURL, in.PhoneNumber))
-	if err != nil {
-		if conflict(err) {
-			fail(w, 409)
-		} else {
-			fail(w, 500)
-		}
-		return
-	}
-	write(w, 201, o)
-}
-
 func (h *Handler) patch(w http.ResponseWriter, r *http.Request) {
 	p, ok := principal(r)
-	if !ok || (p.Role != "admin" && p.Role != "super_admin") {
+	if !ok || p.Role != "owner" {
 		fail(w, 403)
 		return
 	}
@@ -327,6 +305,13 @@ func (h *Handler) patch(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400)
 		return
 	}
+	if _, changed := raw["logo_url"]; changed && current.LogoURL != nil {
+		assetID, valid := adminapi.UploadedAssetID(*current.LogoURL)
+		if !valid || resourcescope.Media(ctx, h.pool, p, assetID, nil, "image") != nil {
+			fail(w, 400)
+			return
+		}
+	}
 	o, err := scan(h.pool.QueryRow(ctx, `UPDATE lmsapp.organizations SET name=$1,email=$2,city=$3,street=$4,house_number=$5,venue_type=$6,logo_url=$7,phone_number=$8 WHERE id=$9 AND updated_at=$10 RETURNING `+columns, in.Name, strings.ToLower(in.Email), in.City, in.Street, in.HouseNumber, in.VenueType, in.LogoURL, in.PhoneNumber, id, current.UpdatedAt))
 	if errors.Is(err, core_postgres_pool.ErrNoRows) {
 		fail(w, 409)
@@ -338,42 +323,6 @@ func (h *Handler) patch(w http.ResponseWriter, r *http.Request) {
 		} else {
 			fail(w, 500)
 		}
-		return
-	}
-	write(w, 200, o)
-}
-
-func (h *Handler) deactivate(w http.ResponseWriter, r *http.Request) { h.setActive(w, r, false) }
-func (h *Handler) activate(w http.ResponseWriter, r *http.Request)   { h.setActive(w, r, true) }
-
-func (h *Handler) setActive(w http.ResponseWriter, r *http.Request, active bool) {
-	p, ok := principal(r)
-	if !ok || p.Role != "super_admin" {
-		fail(w, 403)
-		return
-	}
-	id, ok := parseID(r, p)
-	if !ok {
-		fail(w, 404)
-		return
-	}
-	if id == p.OrganizationID && !active {
-		fail(w, 409)
-		return
-	}
-	ctx, cancel := h.context(r)
-	defer cancel()
-	var archived any
-	if !active {
-		archived = time.Now().UTC()
-	}
-	o, err := scan(h.pool.QueryRow(ctx, `UPDATE lmsapp.organizations SET is_active=$1, archived_at=$2 WHERE id=$3 RETURNING `+columns, active, archived, id))
-	if errors.Is(err, core_postgres_pool.ErrNoRows) {
-		fail(w, 404)
-		return
-	}
-	if err != nil {
-		fail(w, 500)
 		return
 	}
 	write(w, 200, o)
