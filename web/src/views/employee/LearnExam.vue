@@ -126,7 +126,12 @@ onMounted(load);
         role="status"
       >
         {{ exam.locked_reason }}
-        <div v-if="exam.course_id" style="margin-top: 10px">
+        <div v-if="exam.program_enrollment_id" style="margin-top: 10px">
+          <RouterLink class="link" :to="{ path: '/learn/programs', query: {
+            id: exam.program_enrollment_id, step: exam.program_step_id,
+          } }">Открыть этап программы →</RouterLink>
+        </div>
+        <div v-else-if="exam.course_id" style="margin-top: 10px">
           <RouterLink :to="`/learn/courses/${exam.course_id}`" class="link"
             >Открыть курс →</RouterLink
           >

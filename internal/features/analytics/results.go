@@ -31,17 +31,18 @@ const resultsFrom = `
 	JOIN lmsapp.exams x ON x.id = a.exam_id AND x.organization_id = a.organization_id
 	LEFT JOIN lmsapp.courses c ON c.id = a.course_id AND c.organization_id = a.organization_id`
 
-const resultsFilter = `
+var resultsFilter = `
 	WHERE a.organization_id = $1::uuid
 		AND ($2::uuid IS NULL OR a.user_id = $2::uuid)
 		AND ($3::uuid IS NULL OR u.subdivision_id = $3::uuid)
 		AND ($4::uuid IS NULL OR a.course_id = $4::uuid)
 		AND ($5::timestamptz IS NULL OR coalesce(a.finished_at, a.started_at) >= $5::timestamptz)
-		AND ($6::timestamptz IS NULL OR coalesce(a.finished_at, a.started_at) < $6::timestamptz) AND ($7::uuid[] IS NULL OR u.subdivision_id=ANY($7::uuid[]))`
+		AND ($6::timestamptz IS NULL OR coalesce(a.finished_at, a.started_at) < $6::timestamptz)
+		AND ($7::uuid[] IS NULL OR (u.subdivision_id=ANY($7::uuid[]) AND ` + attemptInEmployeeSubdivision + `))`
 
-const resultsCount = `SELECT count(*)::int ` + resultsFrom + resultsFilter
+var resultsCount = `SELECT count(*)::int ` + resultsFrom + resultsFilter
 
-const resultsSelect = `
+var resultsSelect = `
 	SELECT a.id::text, u.id::text,
 		concat_ws(' ', u.last_name, u.first_name, u.middle_name), u.subdivision_id::text,
 		c.id::text, coalesce(c.title,'Самостоятельный тест'), x.id::text, x.title, a.status::text, a.attempt_number,

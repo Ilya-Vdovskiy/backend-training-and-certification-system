@@ -49,13 +49,8 @@ func (h *Handler) SetCookieOrigins(origins []string) {
 }
 func (h *Handler) Routes() []server.Route {
 	return []server.Route{
-		{Method: "GET", Path: "/admin/onboarding/checklist", Handler: h.Checklist},
 		{Method: "GET", Path: "/admin/onboarding/import-template.csv", Handler: h.Template},
 		{Method: "POST", Path: "/admin/onboarding/import", Handler: h.Import},
-		{Method: "GET", Path: "/admin/onboarding/invitations", Handler: h.ListInvitations},
-		{Method: "POST", Path: "/admin/onboarding/invitations", Handler: h.CreateInvitation},
-		{Method: "POST", Path: "/admin/onboarding/invitations/{id}/resend", Handler: h.RotateInvitation},
-		{Method: "DELETE", Path: "/admin/onboarding/invitations/{id}", Handler: h.RevokeInvitation},
 		{Method: "POST", Path: "/auth/invitations/inspect", Handler: h.InspectInvitation},
 		{Method: "POST", Path: "/auth/invitations/accept", Handler: h.AcceptInvitation},
 	}
@@ -143,31 +138,4 @@ func (h *Handler) publicAllowed(w http.ResponseWriter, r *http.Request) bool {
 }
 func (h *Handler) ctx(r *http.Request) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(r.Context(), h.pool.OpTimeout())
-}
-func (h *Handler) Checklist(w http.ResponseWriter, r *http.Request) {
-	p, ok := manager(r)
-	if !ok {
-		adminapi.Error(w, 403, "forbidden")
-		return
-	}
-	ctx, cancel := h.ctx(r)
-	defer cancel()
-	var subdivisions, people, courses, exams int
-	err := h.pool.QueryRow(ctx, `SELECT
- (SELECT count(*) FROM lmsapp.subdivisions WHERE organization_id=$1 AND is_active AND archived_at IS NULL AND ($2::uuid[] IS NULL OR id=ANY($2))),
- (SELECT count(*) FROM lmsapp.users WHERE organization_id=$1 AND role='employee' AND archived_at IS NULL AND ($2::uuid[] IS NULL OR subdivision_id=ANY($2))),
- (SELECT count(*) FROM lmsapp.courses WHERE organization_id=$1 AND archived_at IS NULL AND ($2::uuid[] IS NULL OR EXISTS(SELECT 1 FROM lmsapp.course_subdivisions s WHERE s.course_id=courses.id AND s.subdivision_id=ANY($2)))),
- (SELECT count(*) FROM lmsapp.exams WHERE organization_id=$1 AND archived_at IS NULL AND ($2::uuid[] IS NULL OR EXISTS(SELECT 1 FROM lmsapp.exam_subdivisions s WHERE s.exam_id=exams.id AND s.subdivision_id=ANY($2))))`, p.OrganizationID, p.ScopeIDs()).Scan(&subdivisions, &people, &courses, &exams)
-	if err != nil {
-		adminapi.Error(w, 503, "service unavailable")
-		return
-	}
-	steps := []map[string]any{{"id": "subdivisions", "title": "Добавьте подразделения", "done": subdivisions > 0, "count": subdivisions, "path": "/subdivisions"}, {"id": "people", "title": "Добавьте сотрудников", "done": people > 0, "count": people, "path": "/people"}, {"id": "courses", "title": "Подготовьте курс", "done": courses > 0, "count": courses, "path": "/courses"}, {"id": "exams", "title": "Подготовьте аттестацию", "done": exams > 0, "count": exams, "path": "/exams"}}
-	completed := 0
-	for _, step := range steps {
-		if step["done"] == true {
-			completed++
-		}
-	}
-	adminapi.JSON(w, 200, map[string]any{"completed": completed, "total": len(steps), "steps": steps})
 }

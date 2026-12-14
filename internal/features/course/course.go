@@ -40,27 +40,22 @@ type Module struct {
 }
 
 type Course struct {
-	PublishedByName   *string     `json:"published_by_name"`
-	FamilyID          uuid.UUID   `json:"family_id"`
-	Version           int         `json:"version"`
-	PreviousVersionID *uuid.UUID  `json:"previous_version_id"`
-	PublishedAt       *time.Time  `json:"published_at"`
-	PublishedBy       *uuid.UUID  `json:"published_by"`
-	VersionNotes      string      `json:"version_notes"`
-	SubdivisionIDs    []uuid.UUID `json:"subdivision_ids"`
-	ID                uuid.UUID   `json:"id"`
-	Title             string      `json:"title"`
-	Description       *string     `json:"description,omitempty"`
-	Category          string      `json:"category"`
-	Status            string      `json:"status"`
-	Duration          *int        `json:"duration,omitempty"`
-	Modules           []Module    `json:"modules,omitempty"`
-	CreatedAt         time.Time   `json:"created_at"`
-	UpdatedAt         time.Time   `json:"updated_at"`
+	PublishedByName *string     `json:"published_by_name"`
+	PublishedAt     *time.Time  `json:"published_at"`
+	PublishedBy     *uuid.UUID  `json:"published_by"`
+	SubdivisionIDs  []uuid.UUID `json:"subdivision_ids"`
+	ID              uuid.UUID   `json:"id"`
+	Title           string      `json:"title"`
+	Description     *string     `json:"description,omitempty"`
+	Category        string      `json:"category"`
+	Status          string      `json:"status"`
+	Duration        *int        `json:"duration,omitempty"`
+	Modules         []Module    `json:"modules,omitempty"`
+	CreatedAt       time.Time   `json:"created_at"`
+	UpdatedAt       time.Time   `json:"updated_at"`
 }
 
 type Input struct {
-	VersionNotes   *string     `json:"version_notes"`
 	SubdivisionIDs []uuid.UUID `json:"subdivision_ids"`
 	Title          string      `json:"title"`
 	Description    *string     `json:"description"`
@@ -70,9 +65,6 @@ type Input struct {
 }
 
 func (v Input) Validate() error {
-	if v.VersionNotes != nil && utf8.RuneCountInString(*v.VersionNotes) > 4000 {
-		return fmt.Errorf("version notes must be at most 4000 characters: %w", errInvalid)
-	}
 	if !resourcescope.ValidIDs(v.SubdivisionIDs) {
 		return fmt.Errorf("invalid subdivision_ids: %w", errInvalid)
 	}
@@ -86,9 +78,13 @@ func (v Input) Validate() error {
 		return fmt.Errorf("duration must be 1..2147483647: %w", errInvalid)
 	}
 	seenModules := map[int]bool{}
+	moduleIDs := map[uuid.UUID]bool{}
 	for _, m := range v.Modules {
 		if m.ID != uuid.Nil {
-			return fmt.Errorf("module IDs are server assigned: %w", errInvalid)
+			if moduleIDs[m.ID] {
+				return fmt.Errorf("duplicate module ID: %w", errInvalid)
+			}
+			moduleIDs[m.ID] = true
 		}
 		if n := utf8.RuneCountInString(strings.TrimSpace(m.Title)); n == 0 || n > 50 {
 			return fmt.Errorf("module title must contain 1 to 50 characters: %w", errInvalid)
@@ -97,28 +93,43 @@ func (v Input) Validate() error {
 			return fmt.Errorf("module positions must be unique and positive: %w", errInvalid)
 		}
 		seenModules[m.Position] = true
-		seenBlocks := map[int]bool{}
-		for _, b := range m.Blocks {
-			if b.ID != uuid.Nil {
-				return fmt.Errorf("block IDs are server assigned: %w", errInvalid)
+		if err := ValidateBlocks(m.Blocks); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateBlocks validates ordered lesson content for courses and knowledge materials.
+func ValidateBlocks(blocks []Block) error {
+	positions := map[int]bool{}
+	ids := map[uuid.UUID]bool{}
+	for _, block := range blocks {
+		if block.ID != uuid.Nil {
+			if ids[block.ID] {
+				return fmt.Errorf("duplicate block ID: %w", errInvalid)
 			}
-			if b.Position <= 0 || b.Position > 2147483647 || seenBlocks[b.Position] {
-				return fmt.Errorf("block positions must be unique and positive: %w", errInvalid)
-			}
-			seenBlocks[b.Position] = true
-			if !validBlockType(b.Type) {
-				return fmt.Errorf("unsupported block type: %w", errInvalid)
-			}
-			if (b.Type == "video" || b.Type == "image" || b.Type == "file") && b.MediaAssetID == nil {
-				return fmt.Errorf("media_asset_id required for media block: %w", errInvalid)
-			}
-			var content map[string]any
-			if err := json.Unmarshal(b.Content, &content); err != nil || len(content) == 0 {
-				return fmt.Errorf("content must be a nonempty object: %w", errInvalid)
-			}
-			if err := validateBlockContent(b.Type, content); err != nil {
-				return err
-			}
+			ids[block.ID] = true
+		}
+		if block.Position <= 0 || block.Position > 2147483647 || positions[block.Position] {
+			return fmt.Errorf("block positions must be unique and positive: %w", errInvalid)
+		}
+		positions[block.Position] = true
+		if !validBlockType(block.Type) {
+			return fmt.Errorf("unsupported block type: %w", errInvalid)
+		}
+		if (block.Type == "video" || block.Type == "image" || block.Type == "file") && block.MediaAssetID == nil {
+			return fmt.Errorf("media_asset_id required for media block: %w", errInvalid)
+		}
+		if block.MediaAssetID != nil && *block.MediaAssetID == uuid.Nil {
+			return fmt.Errorf("invalid media_asset_id: %w", errInvalid)
+		}
+		var content map[string]any
+		if err := json.Unmarshal(block.Content, &content); err != nil || len(content) == 0 {
+			return fmt.Errorf("content must be a nonempty object: %w", errInvalid)
+		}
+		if err := validateBlockContent(block.Type, content); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -179,9 +190,6 @@ func (h *Handler) Routes() []server.Route {
 		{Method: http.MethodGet, Path: "/admin/courses", Handler: h.list},
 		{Method: http.MethodPost, Path: "/admin/courses", Handler: h.create},
 		{Method: http.MethodGet, Path: "/admin/courses/{id}", Handler: h.get},
-		{Method: http.MethodGet, Path: "/admin/courses/{id}/versions", Handler: h.versions},
-		{Method: http.MethodPost, Path: "/admin/courses/{id}/revision", Handler: h.revision},
-		{Method: http.MethodPost, Path: "/admin/courses/{id}/copy", Handler: h.copyCourse},
 		{Method: http.MethodPut, Path: "/admin/courses/{id}", Handler: h.update},
 		{Method: http.MethodDelete, Path: "/admin/courses/{id}", Handler: h.delete},
 		{Method: http.MethodPost, Path: "/admin/courses/{id}/restore", Handler: h.restore},

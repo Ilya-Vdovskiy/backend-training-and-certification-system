@@ -2,6 +2,8 @@ import { createApp } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
 import App from "./App.vue";
 import LoginView from "./views/LoginView.vue";
+import ChangePasswordView from "./views/ChangePasswordView.vue";
+import AcceptInvitationView from "./views/AcceptInvitationView.vue";
 import DashboardView from "./views/DashboardView.vue";
 import RecordView from "./views/RecordView.vue";
 import CoursesView from "./views/CoursesView.vue";
@@ -29,12 +31,12 @@ import LearnKnowledge from "./views/employee/LearnKnowledge.vue";
 import LearnCollection from "./views/employee/LearnCollection.vue";
 import LearnMaterial from "./views/employee/LearnMaterial.vue";
 import LearnProfile from "./views/employee/LearnProfile.vue";
-import LearnNotifications from "./views/employee/LearnNotifications.vue";
 import ReviewList from "./views/employee/ReviewList.vue";
 import ReviewDetail from "./views/employee/ReviewDetail.vue";
 import { captureInvalid, clearFieldError } from "./forms";
 import { clearSession, restoreSession, session } from "./api";
-import "./install";
+import { returnPath } from "./navigation";
+import { registerWorker } from "./install";
 import "./style.css";
 import "./employee/employee.css";
 
@@ -44,8 +46,20 @@ const router = createRouter({
     {
       path: "/login",
       component: LoginView,
-      meta: { public: true, title: "Вход" },
+      meta: { public: true, standalone: true, title: "Вход" },
     },
+    {
+      path: "/invite",
+      component: AcceptInvitationView,
+      meta: { public: true, standalone: true, title: "Приглашение в команду" },
+    },
+    {
+      path: "/change-password",
+      component: ChangePasswordView,
+      meta: { standalone: true, title: "Смена пароля" },
+    },
+    { path: "/sessions", redirect: "/settings" },
+    { path: "/onboarding", redirect: "/people" },
     {
       path: "/platform",
       component: PlatformView,
@@ -114,8 +128,12 @@ const router = createRouter({
     },
     {
       path: "/learn/notifications",
-      component: LearnNotifications,
-      meta: { title: "Уведомления", employee: true },
+      redirect: "/learn",
+    },
+    {
+      path: "/learn/programs",
+      component: () => import("./views/employee/LearnPrograms.vue"),
+      meta: { title: "Программы обучения", employee: true },
     },
     {
       path: "/reviews",
@@ -201,23 +219,48 @@ const router = createRouter({
     {
       path: "/settings",
       component: SettingsView,
-      meta: { title: "Настройки" },
+      meta: { shared: true, title: "Настройки" },
+    },
+    {
+      path: "/programs",
+      component: () => import("./views/ProgramsView.vue"),
+      meta: { title: "Программы обучения" },
+    },
+    {
+      path: "/workforce-analytics",
+      redirect: { path: "/analytics", query: { tab: "details" } },
     },
     { path: "/:pathMatch(.*)*", redirect: "/" },
   ],
 });
 
 router.beforeEach((to) => {
-  if (!to.meta.public && !session.user)
-    return { path: "/login", query: { next: to.fullPath } };
-  if (session.user?.role === "employee" && !to.meta.employee) return "/learn";
+  if (to.path === "/invite") return;
+  if (!session.user) {
+    if (to.meta.public) return;
+    return {
+      path: "/login",
+      query: {
+        next: to.path === "/change-password" ? returnPath(to.query.next) : to.fullPath,
+      },
+    };
+  }
+  if (session.user.must_change_password && !session.user.impersonator) {
+    if (to.path === "/change-password") return;
+    return { path: "/change-password", query: {
+      next: to.path === "/login" ? returnPath(to.query.next) : to.fullPath,
+    } };
+  }
+  if (to.path === "/login" || to.path === "/change-password")
+    return returnPath(to.query.next);
+  if (to.meta.shared) return;
+  if (session.user.role === "employee" && !to.meta.employee) return "/learn";
   if (to.meta.employee && session.user?.role !== "employee")
     return session.user?.role === "super_admin" ? "/platform" : "/";
   if (session.user && session.user?.role === "super_admin" && !to.meta.platform)
     return "/platform";
   if (to.meta.platform && session.user?.role !== "super_admin") return "/";
   if (to.meta.owner && session.user?.role !== "owner") return "/";
-  if (to.path === "/login" && session.user) return "/";
 });
 router.afterEach((to) => {
   document.title = `${String(to.meta.title || "Панель")} · Площадка`;
@@ -232,7 +275,7 @@ restoreSession()
   .finally(() => createApp(App).use(router).mount("#app"));
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => {
+    registerWorker().catch(() => {
       /* Installation remains optional. */
     });
   });

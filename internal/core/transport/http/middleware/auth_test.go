@@ -25,6 +25,25 @@ func (v roleVerifier) VerifyToken(context.Context, string) (core_auth.Principal,
 	return core_auth.Principal{UserID: uuid.New(), OrganizationID: uuid.New(), Role: v.role}, nil
 }
 
+type unavailableVerifier struct{}
+
+func (unavailableVerifier) VerifyToken(context.Context, string) (core_auth.Principal, error) {
+	return core_auth.Principal{}, core_auth.ErrStorageUnavailable
+}
+
+func TestAuthenticationStorageOutageReturns503(t *testing.T) {
+	handler := Authenticate(unavailableVerifier{})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("protected handler ran without a verified principal")
+	}))
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	r.Header.Set("Authorization", "Bearer test")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("got status %d and Set-Cookie %q", w.Code, w.Header().Get("Set-Cookie"))
+	}
+}
+
 func TestEmployeeAndManagementRoutesStayIsolated(t *testing.T) {
 	for _, tc := range []struct {
 		role, path string

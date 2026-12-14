@@ -26,7 +26,21 @@ func (h *Handler) mediaContent(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := h.requestContext(r)
 	defer cancel()
 	var key, mimeType, filename *string
-	err := h.db.QueryRow(ctx, accessCTE+` SELECT m.storage_key,m.mime_type,m.original_filename FROM lmsapp.media_assets m CROSS JOIN me WHERE m.organization_id=$1 AND m.id=$3 AND (cardinality(m.subdivision_ids)=0 OR me.subdivision_id=ANY(m.subdivision_ids)) AND (EXISTS(SELECT 1 FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules cm ON cm.id=b.course_module_id AND cm.organization_id=b.organization_id WHERE b.organization_id=$1 AND b.media_asset_id=m.id AND cm.course_id IN(SELECT id FROM visible_courses)) OR EXISTS(SELECT 1 FROM lmsapp.collection_versions v JOIN visible_collections l ON l.id=v.collection_id CROSS JOIN LATERAL jsonb_array_elements(v.snapshot->'items') d WHERE v.organization_id=$1 AND (v.version=l.published_version OR EXISTS(SELECT 1 FROM lmsapp.standard_acknowledgments a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.version_id=v.id)) AND (jsonb_array_length(v.snapshot->'subdivision_ids')=0 OR v.snapshot->'subdivision_ids' @> to_jsonb(ARRAY[me.subdivision_id]::uuid[])) AND (d->'content'->'attachments' @> jsonb_build_array(jsonb_build_object('media_asset_id',m.id::text)) OR d->'content'->>'media_asset_id'=m.id::text)) OR EXISTS(SELECT 1 FROM lmsapp.users own_avatar WHERE own_avatar.organization_id=$1 AND own_avatar.id=$2 AND own_avatar.avatar_url='/api/v1/admin/media/'||m.id::text||'/content'))`, p.OrganizationID, p.UserID, id).Scan(&key, &mimeType, &filename)
+	err := h.db.QueryRow(ctx, accessCTE+`
+		SELECT m.storage_key,m.mime_type,m.original_filename
+		FROM lmsapp.media_assets m CROSS JOIN me
+		WHERE m.organization_id=$1 AND m.id=$3 AND (cardinality(m.subdivision_ids)=0 OR me.subdivision_id=ANY(m.subdivision_ids))
+		AND (
+			EXISTS(SELECT 1 FROM lmsapp.active_lesson_blocks b
+				JOIN lmsapp.active_course_modules cm ON cm.id=b.course_module_id AND cm.organization_id=b.organization_id
+				WHERE b.organization_id=$1 AND b.media_asset_id=m.id AND cm.course_id IN(SELECT id FROM visible_courses))
+			OR EXISTS(SELECT 1 FROM lmsapp.knowledge_item_media km
+				JOIN lmsapp.dishes d ON d.id=km.item_id AND d.organization_id=km.organization_id
+				JOIN visible_collections l ON l.id=d.layout_id
+				WHERE km.organization_id=$1 AND km.media_asset_id=m.id)
+			OR EXISTS(SELECT 1 FROM lmsapp.users own_avatar WHERE own_avatar.organization_id=$1 AND own_avatar.id=$2
+				AND own_avatar.avatar_url='/api/v1/admin/media/'||m.id::text||'/content')
+		)`, p.OrganizationID, p.UserID, id).Scan(&key, &mimeType, &filename)
 	if err != nil {
 		respond(w, err)
 		return

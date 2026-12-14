@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -225,7 +223,7 @@ func (h *Handler) approveDeletion(w http.ResponseWriter, r *http.Request) {
 		adminapi.Error(w, 409, "platform operator organization cannot be deleted")
 		return
 	}
-	files := []string{}
+	files := []uuid.UUID{}
 	rows, err := tx.Query(ctx, `SELECT storage_key FROM lmsapp.media_assets WHERE organization_id=$1 AND storage_key IS NOT NULL`, org)
 	if err != nil {
 		databaseError(w, err)
@@ -236,8 +234,8 @@ func (h *Handler) approveDeletion(w http.ResponseWriter, r *http.Request) {
 		if err = rows.Scan(&key); err != nil {
 			break
 		}
-		if uid, e := uuid.Parse(key); e == nil && uid.String() == key {
-			files = append(files, key)
+		if uid, e := uuid.Parse(key); e == nil && uid != uuid.Nil && uid.String() == key {
+			files = append(files, uid)
 		}
 	}
 	if err == nil {
@@ -286,17 +284,21 @@ func (h *Handler) approveDeletion(w http.ResponseWriter, r *http.Request) {
 		databaseError(w, err)
 		return
 	}
-	root := os.Getenv("MEDIA_STORAGE_PATH")
-	if root == "" {
-		root = "./out/uploads"
-	}
 	unremoved := 0
 	for _, key := range files {
-		if e := os.Remove(filepath.Join(root, key)); e != nil && !os.IsNotExist(e) {
+		if e := removeMediaFile(key.String()); e != nil {
 			unremoved++
+		} else {
+			// A worker can always retry an unlink successfully even if the request
+			// ends after the file is removed and before this deletion commits.
+			_, _ = h.db.Exec(ctx, `DELETE FROM lmsapp.media_cleanup_jobs WHERE storage_key=$1`, key)
 		}
 	}
-	adminapi.JSON(w, 200, map[string]any{"status": "completed", "organization_id": org, "unremoved_media_files": unremoved})
+	status := "completed"
+	if unremoved > 0 {
+		status = "cleanup_pending"
+	}
+	adminapi.JSON(w, 200, map[string]any{"status": status, "organization_id": org, "unremoved_media_files": unremoved})
 }
 
 func tenantDeletionOrder(ctx context.Context, q interface {

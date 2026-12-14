@@ -3,17 +3,21 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { canEditResource, request, allRows, type Row } from "../api";
 import { validateForm } from "../forms";
+import { useEditorDraft } from "../editorDraft";
+import { vModalFocus } from "../modalFocus";
 import ScopeField from "../components/ScopeField.vue";
 import MarkdownEditor from "../components/MarkdownEditor.vue";
 import LearningPreview from "../components/LearningPreview.vue";
+import ContentBlocks from "../components/ContentBlocks.vue";
 import MediaPreview from "../components/MediaPreview.vue";
-import UploadField from "../components/UploadField.vue";
+import { contentBlockPayload, legacyMaterialAttachments, materialBlocks, materialContentKeys, missingMedia, newContentBlock, type ContentBlock } from "../content";
+import { richTextSummary } from "../richText";
 const route = useRoute(),
   router = useRouter(),
   id = typeof route.params.id === "string" ? route.params.id : "";
 const loading = ref(true),
   saving = ref(false),
-  uploading = ref(false),
+  uploads = ref(0),
   error = ref(""),
   success = ref(""),
   items = ref<Row[]>([]),
@@ -21,47 +25,10 @@ const loading = ref(true),
   originalScope = ref<string[]>([]),
   previewOpen = ref(false),
   itemOpen = ref(false),
-  uploadKey = ref(0),
-  pendingUpload = ref("");
-const publishedVersion = ref(0),
-  versions = ref<Row[]>([]),
-  publicationNotes = ref(""),
-  acknowledgmentReport = ref<Row | null>(null),
-  snapshotPreview = ref<Row | null>(null);
-async function publishCollection() {
-  if (!editable.value || saving.value) return;
-  await save();
-  if (error.value) return;
-  saving.value = true;
-  try {
-    await request(`/admin/collections/${id}/publish`, {
-      method: "POST",
-      body: {
-        expected_version: publishedVersion.value,
-        notes: publicationNotes.value,
-      },
-    });
-    success.value =
-      "Новая версия опубликована. Сотрудникам нужно подтвердить ознакомление.";
-    publicationNotes.value = "";
-    acknowledgmentReport.value = null;
-    await load();
-  } catch (cause) {
-    error.value = (cause as Error).message;
-  } finally {
-    saving.value = false;
-  }
-}
-async function loadAcknowledgments(version: number) {
-  try {
-    acknowledgmentReport.value = await request<Row>(
-      `/admin/collections/${id}/acknowledgments?version=${version}`,
-    );
-  } catch (cause) {
-    error.value = (cause as Error).message;
-  }
-}
-const editable = computed(() => !id || canEditResource(originalScope.value));
+  previewingItem = ref(false);
+const loaded = ref(!id);
+const editable = computed(() => loaded.value && (!id || canEditResource(originalScope.value)));
+const readonly = computed(() => !editable.value || !active.value);
 const form = reactive<{
   title: string;
   subtitle: string;
@@ -73,38 +40,54 @@ const itemDefaults = () => ({
   name: "",
   description: "",
   instructions: "",
-  text: "",
-  steps: [] as string[],
-  attachments: [] as Row[],
-  original: {} as Row,
+  blocks: [] as ContentBlock[],
+  details: {} as Row,
+  audio: [] as Row[],
+  showInstructions: false,
   position: 1,
 });
 const itemForm = reactive(itemDefaults());
+const itemBaseline = ref("");
+const itemDirty = computed(
+  () => itemOpen.value && JSON.stringify(itemForm) !== itemBaseline.value,
+);
+const editor = useEditorDraft(
+  () => ({
+    collection: { ...form },
+    item: itemDirty.value ? { fields: { ...itemForm }, baseline: itemBaseline.value } : null,
+  }),
+  (value) => {
+    Object.assign(form, value.collection);
+    if (value.item) {
+      Object.assign(itemForm, value.item.fields);
+      itemBaseline.value = value.item.baseline;
+      itemOpen.value = true;
+    }
+  },
+);
 const draftContent = computed(() => ({
-  ...itemForm.original,
-  text: itemForm.text.trim(),
-  steps: itemForm.steps.map((step) => step.trim()).filter(Boolean),
-  attachments: itemForm.attachments.map((attachment) => ({ ...attachment })),
+  ...itemForm.details,
+  ...(itemForm.audio.length ? { attachments: itemForm.audio } : {}),
+  ...(itemForm.blocks.length ? { blocks: itemForm.blocks.map((block, index) => contentBlockPayload(block, index)) } : {}),
 }));
 const draftItem = computed(() => ({
   id: itemForm.id,
   name: itemForm.name,
   description: itemForm.description,
   instructions: itemForm.instructions,
-  content: draftContent.value,
+  content: {
+    ...draftContent.value,
+    blocks: draftContent.value.blocks?.map((block, index) => ({
+      ...block, media_url: itemForm.blocks[index]?.media_url,
+    })),
+  },
   position: itemForm.position,
 }));
-const previewValue = computed(() => {
-  const result = items.value.map((item) =>
-    itemOpen.value && item.id === itemForm.id ? draftItem.value : item,
-  );
-  if (itemOpen.value && !itemForm.id) result.push(draftItem.value);
-  return { ...form, items: result };
-});
-const needsText = computed(
-  () =>
-    !itemForm.attachments.length && !itemForm.steps.some((step) => step.trim()),
-);
+const previewValue = computed(() => previewingItem.value ? draftItem.value : { ...form, items: items.value });
+function preview(material = false) {
+  previewingItem.value = material;
+  previewOpen.value = true;
+}
 async function load() {
   loading.value = true;
   error.value = "";
@@ -120,11 +103,9 @@ async function load() {
       form.subdivision_ids = collection.subdivision_ids || [];
       originalScope.value = [...form.subdivision_ids];
       active.value = collection.is_active;
-      publishedVersion.value = collection.published_version || 0;
-      versions.value = (
-        await request<{ items: Row[] }>(`/admin/collections/${id}/versions`)
-      ).items;
     }
+    loaded.value = true;
+    editor.loadDraft(editable.value && active.value);
   } catch (cause) {
     error.value = (cause as Error).message;
   } finally {
@@ -133,8 +114,10 @@ async function load() {
 }
 onMounted(load);
 async function save() {
-  if (!editable.value || saving.value || !validateForm("#collection-form"))
-    return;
+  if (!editable.value || !active.value || saving.value || loading.value || uploads.value ||
+      !validateForm("#collection-form"))
+    return false;
+  const saved = { collection: { ...form }, item: null };
   saving.value = true;
   error.value = "";
   try {
@@ -149,82 +132,70 @@ async function save() {
         },
       },
     );
+    editor.markSaved(saved);
+    originalScope.value = [...(result.subdivision_ids || [])];
     if (!id) await router.replace(`/knowledge/${result.id}`);
-    else
-      success.value =
-        "Черновик сохранён. Опубликуйте его, чтобы изменения увидели сотрудники.";
+    else success.value = "Коллекция сохранена.";
+    return true;
   } catch (cause) {
     error.value = (cause as Error).message;
+    return false;
   } finally {
     saving.value = false;
   }
 }
 function newItem() {
-  Object.assign(itemForm, itemDefaults(), { position: items.value.length + 1 });
-  pendingUpload.value = "";
-  uploadKey.value++;
+  if (!closeItem()) return;
+  Object.assign(itemForm, itemDefaults(), {
+    position: Math.max(0, ...items.value.map((item) => Number(item.position))) + 1,
+    blocks: [newContentBlock()],
+  });
+  itemBaseline.value = JSON.stringify(itemForm);
   itemOpen.value = true;
   error.value = "";
 }
 function editItem(item: Row) {
-  const content =
-    item.content && typeof item.content === "object" ? item.content : {};
+  if (!closeItem()) return;
+  const content = item.content && typeof item.content === "object" ? item.content : {};
+  const details = Array.isArray(content) ? { ingredients: content } : { ...content };
+  for (const key of materialContentKeys) delete details[key];
   Object.assign(itemForm, itemDefaults(), {
     id: item.id,
     type: item.type || "information",
     name: item.name,
     description: item.description || "",
     instructions: item.instructions || "",
-    text: content.text || content.body || content.description || "",
-    steps: Array.isArray(content.steps)
-      ? content.steps.map((step: unknown) =>
-          typeof step === "string" ? step : (step as Row)?.text || "",
-        )
-      : [],
-    attachments: Array.isArray(content.attachments)
-      ? content.attachments.map((attachment: Row) => ({ ...attachment }))
-      : content.media_asset_id
-        ? [
-            {
-              media_asset_id: content.media_asset_id,
-              url: content.url || "",
-              kind: content.kind || "file",
-              title: content.title || "Файл",
-            },
-          ]
-        : [],
-    original: { ...content },
+    blocks: materialBlocks(content, false),
+    details,
+    audio: legacyMaterialAttachments(content).filter((attachment) => attachment.kind === "audio"),
+    showInstructions: Boolean(item.instructions),
     position: item.position,
   });
-  pendingUpload.value = "";
-  uploadKey.value++;
+  itemBaseline.value = JSON.stringify(itemForm);
   itemOpen.value = true;
   error.value = "";
 }
-function attach(asset: Row) {
-  itemForm.attachments.push({
-    media_asset_id: asset.id,
-    url: asset.url,
-    kind: asset.kind,
-    title: asset.title || "Файл",
-  });
-  pendingUpload.value = "";
-  uploadKey.value++;
+function closeItem() {
+  if (saving.value || uploads.value) return false;
+  if (itemDirty.value && !confirm("Закрыть материал и потерять несохранённые изменения?"))
+    return false;
+  itemOpen.value = false;
+  return true;
 }
 async function saveItem() {
   if (
-    !editable.value ||
+    readonly.value ||
     saving.value ||
-    uploading.value ||
+    uploads.value ||
     !validateForm("#knowledge-item-form")
   )
     return;
-  if (
-    !itemForm.text.trim() &&
-    !itemForm.steps.some((step) => step.trim()) &&
-    !itemForm.attachments.length
-  ) {
-    error.value = "Добавьте текст, пункт списка или файл.";
+  if (!itemForm.blocks.length && !itemForm.audio.length && !Object.keys(itemForm.details).length) {
+    error.value = "Добавьте хотя бы один блок.";
+    return;
+  }
+  if (missingMedia(itemForm.blocks)) {
+    error.value = "Загрузите файл в каждом медиаблоке.";
     return;
   }
   saving.value = true;
@@ -246,7 +217,7 @@ async function saveItem() {
     );
     itemOpen.value = false;
     success.value = "Материал сохранён.";
-    await load();
+    items.value = await allRows(`/admin/collections/${id}/items`);
   } catch (cause) {
     error.value = (cause as Error).message;
   } finally {
@@ -254,12 +225,12 @@ async function saveItem() {
   }
 }
 async function deleteItem(item: Row) {
-  if (!editable.value || !confirm(`Удалить «${item.name}»?`)) return;
+  if (readonly.value || saving.value || !confirm(`Удалить «${item.name}»?`)) return;
   try {
     await request(`/admin/collections/${id}/items/${item.id}`, {
       method: "DELETE",
     });
-    await load();
+    items.value = await allRows(`/admin/collections/${id}/items`);
   } catch (cause) {
     error.value = (cause as Error).message;
   }
@@ -271,32 +242,19 @@ async function deleteItem(item: Row) {
       <RouterLink to="/knowledge" class="link small"
         >← К справочнику</RouterLink
       >
-      <h1 style="margin-top: 12px">
-        {{ id ? "Коллекция материалов" : "Новая коллекция" }}
-      </h1>
-      <p>Инструкции и стандарты для команды</p>
+      <div class="editor-title">
+        <h1>{{ id ? form.title || "Коллекция материалов" : "Новая коллекция" }}</h1>
+        <span v-if="id && !loading" class="badge" :class="active ? 'positive' : 'negative'">
+          {{ active ? "Действует" : "Архив" }}
+        </span>
+      </div>
     </div>
-    <div class="page-actions">
+    <div v-if="loaded" class="page-actions">
+      <button class="button" type="button" :disabled="loading || !!uploads" @click="preview()">
+        Предпросмотр
+      </button>
       <button
-        class="button"
-        type="button"
-        :disabled="loading || uploading"
-        @click="
-          snapshotPreview = null;
-          previewOpen = true;
-        "
-      >
-        Предпросмотр черновика</button
-      ><button
-        v-if="id && editable && active"
-        class="button"
-        type="button"
-        :disabled="saving || loading || uploading"
-        @click="publishCollection"
-      >
-        Опубликовать версию {{ publishedVersion + 1 }}</button
-      ><button
-        v-if="editable"
+        v-if="!readonly"
         class="button primary"
         type="button"
         :disabled="saving || loading || !active"
@@ -306,95 +264,15 @@ async function deleteItem(item: Row) {
       </button>
     </div>
   </div>
-  <div v-if="error" class="error-box" role="alert">{{ error }}</div>
+  <div v-if="error && !itemOpen" class="error-box" role="alert">{{ error }}</div>
+  <div v-if="editor.restored.value" class="notice-box" role="status">
+    Несохранённые изменения восстановлены после повторного входа.
+  </div>
   <div v-if="success" class="notice-box success-box" role="status">
     {{ success }}
   </div>
-  <section v-if="id && !loading" class="panel" style="margin-bottom: 20px">
-    <h2>
-      {{
-        publishedVersion
-          ? `Опубликована версия ${publishedVersion}`
-          : "Коллекция ещё не опубликована"
-      }}
-    </h2>
-    <p class="muted">
-      Редактирование сохраняется в черновике. Каждая публикация требует нового
-      подтверждения ознакомления.
-    </p>
-    <div v-if="editable && active" class="field">
-      <label for="collection-version-notes">Что изменилось</label
-      ><textarea
-        id="collection-version-notes"
-        v-model="publicationNotes"
-        class="input"
-        rows="2"
-        maxlength="4000"
-      />
-    </div>
-    <details>
-      <summary>История публикаций · {{ versions.length }}</summary>
-      <div v-for="version in versions" :key="version.id" class="toolbar">
-        <strong>Версия {{ version.version }}</strong
-        ><span class="muted small">{{
-          new Date(version.published_at).toLocaleString("ru-RU")
-        }}</span
-        ><span>{{ version.notes }}</span
-        ><span v-if="version.published_by_name" class="muted small"
-          >Автор: {{ version.published_by_name }}</span
-        ><button
-          type="button"
-          class="button small"
-          @click="
-            snapshotPreview = version.snapshot;
-            previewOpen = true;
-          "
-        >
-          Просмотреть</button
-        ><button
-          type="button"
-          class="button small"
-          @click="loadAcknowledgments(version.version)"
-        >
-          Ознакомление
-        </button>
-      </div>
-    </details>
-    <section v-if="acknowledgmentReport" style="margin-top: 16px">
-      <h3>Ознакомление · версия {{ acknowledgmentReport.version }}</h3>
-      <p>
-        {{ acknowledgmentReport.acknowledged }} из
-        {{ acknowledgmentReport.total }} сотрудников в вашем доступе
-      </p>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Сотрудник</th>
-              <th>Подтверждение</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="person in acknowledgmentReport.items"
-              :key="person.user_id"
-            >
-              <td>{{ person.last_name }} {{ person.first_name }}</td>
-              <td>
-                {{
-                  person.acknowledged_at
-                    ? new Date(person.acknowledged_at).toLocaleString("ru-RU")
-                    : "Не ознакомлен"
-                }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-  </section>
   <div v-if="loading" class="loading">Загружаем коллекцию…</div>
-  <form v-else id="collection-form" @submit.prevent="save">
+  <form v-else-if="loaded" id="collection-form" @submit.prevent="save">
     <div v-if="!editable" class="notice-box" role="status">
       Общий материал · только просмотр. Изменения доступны руководителю.
     </div>
@@ -406,7 +284,7 @@ async function deleteItem(item: Row) {
           ><input
             id="collection-title"
             v-model="form.title"
-            :disabled="!editable || !active"
+            :disabled="!editable || !active || saving"
             required
             class="input"
             maxlength="50"
@@ -417,7 +295,7 @@ async function deleteItem(item: Row) {
           ><input
             id="collection-subtitle"
             v-model="form.subtitle"
-            :disabled="!editable || !active"
+            :disabled="!editable || !active || saving"
             class="input"
             maxlength="50"
           />
@@ -425,7 +303,7 @@ async function deleteItem(item: Row) {
         <div class="field span-2">
           <ScopeField
             v-model="form.subdivision_ids"
-            :readonly="!editable || !active"
+            :readonly="!editable || !active || saving"
             label="Доступ к коллекции"
           />
         </div>
@@ -461,7 +339,7 @@ async function deleteItem(item: Row) {
             <tr v-for="item in items" :key="item.id">
               <td class="row-title">
                 {{ item.name }}
-                <div class="row-subtitle">{{ item.description || "—" }}</div>
+                <div v-if="item.description" class="row-subtitle">{{ richTextSummary(item.description) }}</div>
               </td>
               <td>{{ item.position }}</td>
               <td class="align-right">
@@ -494,9 +372,10 @@ async function deleteItem(item: Row) {
   <div
     v-if="itemOpen"
     class="side-panel"
-    @click.self="!uploading && (itemOpen = false)"
+    @click.self="closeItem"
   >
     <section
+      v-modal-focus="closeItem"
       class="side-panel-content wide-panel"
       role="dialog"
       aria-modal="true"
@@ -513,185 +392,111 @@ async function deleteItem(item: Row) {
                   : "Новый материал"
             }}
           </h1>
-          <p class="muted">Содержание и файлы для команды</p>
         </div>
         <div class="page-actions">
+          <button class="button small" type="button" :disabled="!!uploads" @click="preview(true)">
+            Предпросмотр
+          </button>
           <button
-            class="button small"
-            type="button"
-            :disabled="uploading"
-            @click="
-              snapshotPreview = null;
-              previewOpen = true;
-            "
-          >
-            Предпросмотр черновика</button
-          ><button
             class="icon-button"
             type="button"
-            :disabled="uploading"
+            :disabled="!!uploads || saving"
             aria-label="Закрыть"
-            @click="itemOpen = false"
+            @click="closeItem"
           >
             ×
           </button>
         </div>
       </div>
       <div v-if="error" class="error-box" role="alert">{{ error }}</div>
-      <form id="knowledge-item-form" @submit.prevent="saveItem">
-        <div class="field-grid">
-          <div class="field span-2">
-            <label for="material-name">Название</label
-            ><input
-              id="material-name"
-              v-model="itemForm.name"
-              :disabled="!editable || !active"
-              class="input"
-              required
-              maxlength="100"
-            />
-          </div>
-          <div class="field span-2">
-            <MarkdownEditor
-              id="material-description"
-              v-model="itemForm.description"
-              label="Описание"
-              :readonly="!editable || !active"
-              :rows="2"
-              compact
-            />
-          </div>
-          <div class="field span-2">
-            <MarkdownEditor
-              id="material-text"
-              v-model="itemForm.text"
-              label="Содержание"
-              :readonly="!editable || !active"
-              :rows="8"
-              :required="needsText"
-            />
-          </div>
-          <div class="field span-2">
-            <MarkdownEditor
-              id="material-instructions"
-              v-model="itemForm.instructions"
-              label="Дополнительные указания"
-              :readonly="!editable || !active"
-              :rows="3"
-              compact
-            />
-          </div>
-          <div class="field span-2">
-            <span>Пункты / шаги</span>
-            <div
-              v-for="(_, index) in itemForm.steps"
-              :key="index"
-              class="content-list-row markdown-list-row"
-            >
-              <span class="muted">{{ index + 1 }}.</span
-              ><MarkdownEditor
-                :id="`material-step-${index}`"
-                v-model="itemForm.steps[index]"
-                :label="`Шаг ${index + 1}`"
+      <form id="knowledge-item-form" novalidate @submit.prevent="saveItem">
+        <fieldset class="editor-fieldset" :disabled="saving">
+          <div class="field-grid">
+            <div class="field span-2">
+              <label for="material-name">Название</label
+              ><input
+                id="material-name"
+                v-model="itemForm.name"
+                :disabled="!editable || !active"
+                class="input"
+                required
+                maxlength="100"
+              />
+            </div>
+            <div class="field span-2">
+              <MarkdownEditor
+                id="material-description"
+                v-model="itemForm.description"
+                label="Описание"
                 :readonly="!editable || !active"
                 :rows="2"
                 compact
-              /><button
-                v-if="editable && active"
-                class="icon-button"
-                type="button"
-                :aria-label="`Удалить шаг ${index + 1}`"
-                @click="itemForm.steps.splice(index, 1)"
-              >
-                ×
-              </button>
+              />
             </div>
+            <div v-if="itemForm.showInstructions" class="field span-2">
+              <MarkdownEditor
+                id="material-instructions" v-model="itemForm.instructions"
+                label="Дополнительные указания" :readonly="readonly" :rows="3" compact
+              />
+            </div>
+            <div class="field">
+              <label for="material-position">Позиция</label
+              ><input
+                id="material-position"
+                v-model.number="itemForm.position"
+                :disabled="!editable || !active"
+                class="input"
+                type="number"
+                min="1"
+                required
+              />
+            </div>
+          </div>
+          <ContentBlocks
+            id="material-block" :blocks="itemForm.blocks" :readonly="readonly" :busy="!!uploads"
+            :subdivision-ids="form.subdivision_ids" @busy="uploads += $event ? 1 : -1"
+          />
+          <section v-if="itemForm.audio.length" class="material-attachments">
+            <h3>Аудиофайлы</h3>
+            <div v-for="(audio, index) in itemForm.audio" :key="index" class="material-attachment">
+              <div class="material-attachment-head">
+                <strong>{{ audio.title || "Аудиофайл" }}</strong>
+                <button
+                  v-if="!readonly" type="button" class="text-button danger-text"
+                  @click="itemForm.audio.splice(index, 1)"
+                >Удалить</button>
+              </div>
+              <MediaPreview
+                kind="audio" :asset-id="audio.media_asset_id || audio.id"
+                :url="audio.url" :title="audio.title" :caption="audio.caption"
+              />
+            </div>
+          </section>
+          <div class="form-actions">
             <button
               v-if="editable && active"
-              class="button small"
-              type="button"
-              style="align-self: flex-start"
-              @click="itemForm.steps.push('')"
+              class="button primary"
+              :disabled="saving || !!uploads"
             >
-              Добавить шаг
+              {{ saving ? "Сохраняем…" : "Сохранить материал" }}</button
+            ><button
+              type="button"
+              class="button"
+              :disabled="!!uploads || saving"
+              @click="closeItem"
+            >
+              {{ editable && active ? "Отмена" : "Закрыть" }}
             </button>
           </div>
-          <div class="field span-2">
-            <span>Файлы</span>
-            <div class="material-attachments">
-              <div
-                v-for="(attachment, index) in itemForm.attachments"
-                :key="attachment.media_asset_id || index"
-                class="material-attachment"
-              >
-                <div class="material-attachment-head">
-                  <strong>{{ attachment.title || "Файл" }}</strong
-                  ><button
-                    v-if="editable && active"
-                    class="text-button danger-text"
-                    type="button"
-                    @click="itemForm.attachments.splice(index, 1)"
-                  >
-                    Убрать из материала
-                  </button>
-                </div>
-                <MediaPreview
-                  :asset-id="attachment.media_asset_id || attachment.id"
-                  :url="attachment.url"
-                  :kind="attachment.kind || 'file'"
-                  :title="attachment.title"
-                />
-              </div>
-            </div>
-            <UploadField
-              v-if="editable && active"
-              :key="uploadKey"
-              v-model="pendingUpload"
-              kind="auto"
-              label="Добавить файл"
-              :subdivision-ids="form.subdivision_ids"
-              @uploaded="attach"
-              @busy="uploading = $event"
-            /><span v-else-if="!itemForm.attachments.length" class="muted small"
-              >Файлов нет.</span
-            >
-          </div>
-          <div class="field">
-            <label for="material-position">Позиция</label
-            ><input
-              id="material-position"
-              v-model.number="itemForm.position"
-              :disabled="!editable || !active"
-              class="input"
-              type="number"
-              min="1"
-              required
-            />
-          </div>
-        </div>
-        <div class="form-actions">
-          <button
-            v-if="editable && active"
-            class="button primary"
-            :disabled="saving || uploading"
-          >
-            {{ saving ? "Сохраняем…" : "Сохранить материал" }}</button
-          ><button
-            type="button"
-            class="button"
-            :disabled="uploading"
-            @click="itemOpen = false"
-          >
-            {{ editable && active ? "Отмена" : "Закрыть" }}
-          </button>
-        </div>
+        </fieldset>
       </form>
     </section>
   </div>
   <LearningPreview
     v-if="previewOpen"
-    kind="collection"
-    :value="snapshotPreview || previewValue"
+    :kind="previewingItem ? 'material' : 'collection'"
+    :value="previewValue"
+    :unsaved="editor.dirty.value"
     @close="previewOpen = false"
   />
 </template>

@@ -121,7 +121,7 @@ func run(ctx context.Context) error {
 	if err := tx.QueryRow(ctx, `INSERT INTO lmsapp.users(organization_id,last_name,first_name,role,status,position,email) VALUES($1,$2,$3,'super_admin','active','Administrator',$4) RETURNING id`, organizationID, in.adminLastName, in.adminFirstName, in.adminEmail).Scan(&userID); err != nil {
 		return fmt.Errorf("create admin: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO lmsapp.auth_details(user_id,login,password_hash) VALUES($1,$2,$3)`, userID, in.adminEmail, string(passwordHash)); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO lmsapp.auth_details(user_id,login,password_hash,must_change_password) VALUES($1,$2,$3,true)`, userID, in.adminEmail, string(passwordHash)); err != nil {
 		return fmt.Errorf("create credentials: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

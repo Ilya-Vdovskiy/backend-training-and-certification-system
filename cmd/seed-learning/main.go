@@ -174,7 +174,7 @@ func insertFixture(ctx context.Context, tx pgx.Tx, orgs []orgFixture, now time.T
 			if c.Status == "archived" {
 				archivedAt = ptr(now)
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO lmsapp.courses(id,organization_id,title,description,category,status,duration,archived_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, c.ID, o.ID, c.Title, c.Description, c.Category, c.Status, c.Duration, archivedAt); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO lmsapp.courses(id,organization_id,title,description,category,status,duration,archived_at,published_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $6::lmsapp.course_status='published' THEN $9::timestamptz END)`, c.ID, o.ID, c.Title, c.Description, c.Category, c.Status, c.Duration, archivedAt, now); err != nil {
 				return fmt.Errorf("insert course %s: %w", c.Key, err)
 			}
 			for _, id := range c.SubdivisionIDs {

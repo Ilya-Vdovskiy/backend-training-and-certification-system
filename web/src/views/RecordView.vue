@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import {
+  ApiError,
   request,
   rows,
   allRows,
@@ -15,7 +16,9 @@ import {
 } from "../api";
 import { validateForm } from "../forms";
 import ActionMenu from "../components/ActionMenu.vue";
+import EmployeeImportDialog from "../components/EmployeeImportDialog.vue";
 import { usePreferences } from "../preferences";
+import { vModalFocus } from "../modalFocus";
 import ScopeField from "../components/ScopeField.vue";
 const router = useRouter();
 const props = defineProps<{ kind: "users" | "subdivisions" }>();
@@ -40,11 +43,29 @@ const {
   status: props.kind === "users" ? "" : "active",
   subdivision: "",
 });
-const drawer = ref<"create" | "edit" | "credentials" | null>(null),
+const drawer = ref<"create" | "edit" | "credentials" | "archive" | null>(null),
   selected = ref<Row | null>(null),
   expanded = ref<string[]>([]),
   form = reactive<Row>({}),
   credentials = reactive({ login: "", password: "" });
+const importOpen = ref(false);
+const archiveDestination = ref(""), archiveNeedsDestination = ref(false);
+const archiveDestinations = computed(() =>
+  subdivisions.value.filter((sub) => sub.is_active && sub.id !== selected.value?.id),
+);
+let drawerBaseline = "";
+function closeDrawer() {
+  if (saving.value) return;
+  if (drawer.value === "archive") {
+    drawer.value = null;
+    return;
+  }
+  const edited = JSON.stringify(drawer.value === "credentials" ? credentials : form);
+  if (edited !== drawerBaseline && !confirm("Закрыть форму и потерять изменения?")) return;
+  delete form.password;
+  credentials.password = "";
+  drawer.value = null;
+}
 const title = computed(() =>
   props.kind === "users" ? "Сотрудники" : "Подразделения",
 );
@@ -53,7 +74,7 @@ const fields = [
   { name: "last_name", label: "Фамилия", required: true },
   { name: "first_name", label: "Имя", required: true },
   { name: "middle_name", label: "Отчество" },
-  { name: "email", label: "Эл. почта", type: "email", required: true },
+  { name: "email", label: "Эл. почта", type: "email" },
   { name: "phone_number", label: "Телефон", type: "tel" },
   { name: "position", label: "Должность", required: true },
   { name: "telegram", label: "Telegram", placeholder: "@username" },
@@ -115,7 +136,7 @@ async function load() {
           };
     const [data, subs] = await Promise.all([
       request<List | Row[]>(`/admin/${props.kind}${query(params)}`),
-      props.kind === "users"
+      props.kind === "users" || owner.value
         ? allRows("/admin/subdivisions?status=all")
         : Promise.resolve([]),
     ]);
@@ -127,6 +148,10 @@ async function load() {
   } finally {
     if (current === loadVersion) loading.value = false;
   }
+}
+function reloadAfterImport(count: number) {
+  success.value = `Добавлено сотрудников — ${count}.`;
+  load();
 }
 function create() {
   selected.value = null;
@@ -145,6 +170,7 @@ function create() {
       : { name: "", description: "" },
   );
   drawer.value = "create";
+  drawerBaseline = JSON.stringify(form);
   formError.value = "";
 }
 function edit(item: Row) {
@@ -168,10 +194,11 @@ function edit(item: Row) {
       : { name: item.name, description: item.description || "" },
   );
   drawer.value = "edit";
+  drawerBaseline = JSON.stringify(form);
   formError.value = "";
 }
 async function save() {
-  if (!validateForm("#record-form")) return;
+  if (saving.value || !validateForm("#record-form")) return;
   if (
     props.kind === "users" &&
     form.role === "admin" &&
@@ -219,6 +246,7 @@ async function save() {
       `/admin/${props.kind}${drawer.value === "edit" ? `/${selected.value?.id}` : ""}`,
       { method: drawer.value === "edit" ? "PATCH" : "POST", body },
     );
+    delete form.password;
     drawer.value = null;
     if (transfer) {
       if (wasImpersonating) {
@@ -239,9 +267,17 @@ async function save() {
   }
 }
 async function remove(item: Row) {
+  if (props.kind === "subdivisions") {
+    selected.value = item;
+    archiveDestination.value = "";
+    archiveNeedsDestination.value = false;
+    formError.value = "";
+    drawer.value = "archive";
+    return;
+  }
   if (
     !confirm(
-      `Удалить ${props.kind === "users" ? "сотрудника" : "подразделение"} «${name(item)}»? Запись будет перемещена в архив.`,
+      `Переместить сотрудника «${name(item)}» в архив?`,
     )
   )
     return;
@@ -251,6 +287,44 @@ async function remove(item: Row) {
     await load();
   } catch (cause) {
     error.value = (cause as Error).message;
+  }
+}
+
+async function archiveSubdivision() {
+  if (!selected.value || saving.value) return;
+  const destination = archiveDestination.value;
+  const movingSelf = Boolean(destination && session.user?.subdivision_id === selected.value.id);
+  saving.value = true;
+  formError.value = "";
+  try {
+    await request(`/admin/subdivisions/${selected.value.id}${query({ move_to: destination })}`, { method: "DELETE" });
+    drawer.value = null;
+    if (movingSelf) {
+      if (session.platform) {
+        await returnToPlatform();
+        await router.replace("/platform");
+      } else {
+        clearSession();
+        await router.replace({
+          path: "/login",
+          query: { reason: "subdivision-archived", next: "/subdivisions" },
+        });
+      }
+      return;
+    }
+    success.value = "Подразделение перемещено в архив.";
+    await load();
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 409 && !destination) {
+      archiveNeedsDestination.value = true;
+      formError.value = archiveDestinations.value.length
+        ? "В подразделении есть сотрудники или закреплённые администраторы. Выберите, куда перенести сотрудников и основных администраторов."
+        : "В подразделении есть сотрудники или закреплённые администраторы. Сначала создайте ещё одно подразделение.";
+    } else {
+      formError.value = (cause as Error).message;
+    }
+  } finally {
+    saving.value = false;
   }
 }
 async function restore(item: Row) {
@@ -276,9 +350,10 @@ function openCredentials(item: Row) {
   credentials.password = "";
   formError.value = "";
   drawer.value = "credentials";
+  drawerBaseline = JSON.stringify(credentials);
 }
 async function saveCredentials() {
-  if (!validateForm("#credentials-form")) return;
+  if (saving.value || !validateForm("#credentials-form")) return;
   const body: Row = {};
   if (credentials.login.trim()) body.login = credentials.login.trim();
   if (credentials.password) body.password = credentials.password;
@@ -293,6 +368,7 @@ async function saveCredentials() {
       method: "PATCH",
       body,
     });
+    credentials.password = "";
     drawer.value = null;
     success.value = "Учётные данные обновлены.";
   } catch (cause) {
@@ -314,6 +390,7 @@ watch(
     offset.value = 0;
     search.value = "";
     drawer.value = null;
+    importOpen.value = false;
     load();
   },
 );
@@ -325,7 +402,7 @@ function page(direction: number) {
 }
 </script>
 <template>
-  <div class="page-head">
+  <div class="page-head" :class="{ 'employee-list-head': kind === 'users' }">
     <div>
       <h1>{{ title }}</h1>
       <p>
@@ -338,9 +415,14 @@ function page(direction: number) {
         }}
       </p>
     </div>
-    <button v-if="canCreate" class="button primary" @click="create">
-      {{ kind === "users" ? "Добавить сотрудника" : "Добавить подразделение" }}
-    </button>
+    <div v-if="canCreate" class="page-actions">
+      <button v-if="kind === 'users'" class="button" @click="importOpen = true">
+        Импорт из файла
+      </button>
+      <button class="button primary" @click="create">
+        {{ kind === "users" ? "Добавить сотрудника" : "Добавить подразделение" }}
+      </button>
+    </div>
   </div>
   <div v-if="success" class="notice-box success-box" role="status">
     {{ success }}
@@ -646,12 +728,18 @@ function page(direction: number) {
       Далее
     </button>
   </div>
-  <div v-if="drawer" class="side-panel" @click.self="drawer = null">
+  <EmployeeImportDialog
+    v-if="kind === 'users' && importOpen"
+    @close="importOpen = false"
+    @imported="reloadAfterImport"
+  />
+  <div v-if="drawer" class="side-panel" @click.self="closeDrawer">
     <section
+      v-modal-focus="closeDrawer"
       class="side-panel-content"
       role="dialog"
       aria-modal="true"
-      :aria-label="drawer === 'credentials' ? 'Учётные данные' : title"
+      :aria-label="drawer === 'archive' ? 'Архивирование подразделения' : drawer === 'credentials' ? 'Учётные данные' : title"
     >
       <div class="side-panel-head">
         <div>
@@ -659,7 +747,9 @@ function page(direction: number) {
             {{
               drawer === "credentials"
                 ? "Учётные данные"
-                : drawer === "create"
+                : drawer === "archive"
+                  ? "Переместить в архив"
+                  : drawer === "create"
                   ? kind === "users"
                     ? "Новый сотрудник"
                     : "Новое подразделение"
@@ -670,13 +760,32 @@ function page(direction: number) {
             {{ selected ? name(selected) : "Заполните данные и сохраните." }}
           </p>
         </div>
-        <button class="icon-button" aria-label="Закрыть" @click="drawer = null">
+        <button class="icon-button" aria-label="Закрыть" @click="closeDrawer">
           ×
         </button>
       </div>
       <div v-if="formError" class="error-box" role="alert">{{ formError }}</div>
+      <form v-if="drawer === 'archive'" @submit.prevent="archiveSubdivision">
+        <div v-if="archiveDestinations.length" class="field">
+          <label for="archive-destination">Куда перенести сотрудников</label>
+          <select id="archive-destination" v-model="archiveDestination" class="input" :required="archiveNeedsDestination" @change="formError = ''">
+            <option value="">Не переносить</option>
+            <option v-for="sub in archiveDestinations" :key="sub.id" :value="sub.id">{{ sub.name }}</option>
+          </select>
+          <small class="muted">История обучения сотрудников сохраняется. Администраторы с другим основным подразделением теряют доступ к архивному.</small>
+          <small v-if="session.user?.subdivision_id === selected?.id" class="muted">
+            Ваша учётная запись тоже будет перенесена. Потребуется войти снова.
+          </small>
+        </div>
+        <div class="form-actions">
+          <button class="button primary" :disabled="saving || (archiveNeedsDestination && !archiveDestination)">
+            {{ saving ? "Перемещаем…" : archiveDestination ? "Перенести и архивировать" : "В архив" }}
+          </button>
+          <button class="button" type="button" @click="closeDrawer">Отмена</button>
+        </div>
+      </form>
       <form
-        v-if="drawer !== 'credentials'"
+        v-else-if="drawer !== 'credentials'"
         id="record-form"
         @submit.prevent="save"
       >
@@ -691,13 +800,15 @@ function page(direction: number) {
               >, чтобы добавить сотрудника.
             </div>
             <div v-for="field in fields" :key="field.name" class="field">
-              <label :for="`user-${field.name}`">{{ field.label }}</label
+              <label :for="`user-${field.name}`">{{ field.label }}
+                <span v-if="field.name === 'email' && form.role === 'employee'" class="muted"> (необязательно)</span>
+              </label
               ><input
                 :id="`user-${field.name}`"
                 v-model="form[field.name]"
                 class="input"
                 :type="field.type || 'text'"
-                :required="field.required"
+                :required="field.required || (field.name === 'email' && form.role !== 'employee')"
                 :placeholder="field.placeholder"
               />
             </div>
@@ -800,7 +911,7 @@ function page(direction: number) {
         <div class="form-actions">
           <button class="button primary" :disabled="saving">
             {{ saving ? "Сохраняем…" : "Сохранить" }}</button
-          ><button class="button" type="button" @click="drawer = null">
+          ><button class="button" type="button" @click="closeDrawer">
             Отмена
           </button>
         </div>
@@ -839,3 +950,17 @@ function page(direction: number) {
     </section>
   </div>
 </template>
+
+<style scoped>
+@media (max-width: 640px) {
+  .employee-list-head {
+    flex-wrap: wrap;
+  }
+  .employee-list-head .page-actions {
+    justify-content: flex-start;
+  }
+  .employee-list-head .button {
+    min-height: 44px;
+  }
+}
+</style>

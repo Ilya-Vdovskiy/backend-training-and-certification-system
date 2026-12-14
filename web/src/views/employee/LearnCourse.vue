@@ -13,6 +13,7 @@ import EmployeeState from "../../employee/EmployeeState.vue";
 import ProgressBar from "../../employee/ProgressBar.vue";
 import ContentPreview from "../../components/ContentPreview.vue";
 import MarkdownView from "../../components/MarkdownView.vue";
+import { richTextSummary } from "../../richText";
 import LegacyDetails from "../../employee/LegacyDetails.vue";
 const route = useRoute(),
   id = String(route.params.id),
@@ -22,6 +23,7 @@ const route = useRoute(),
   loading = ref(true),
   saving = ref(false),
   error = ref(""),
+  examsError = ref(""),
   actionError = ref(""),
   selected = ref("");
 const blocks = computed<Row[]>(() =>
@@ -41,6 +43,11 @@ const current = computed(
 );
 const currentIndex = computed(() =>
   blocks.value.findIndex((block) => block.id === current.value?.id),
+);
+const programStep = computed(() =>
+  course.value.program_enrollment_id
+    ? course.value
+    : exams.value.find((exam) => exam.program_enrollment_id),
 );
 const blockType = (value: string) =>
   ({
@@ -68,17 +75,25 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const [detail, examData] = await Promise.all([
+    const [detail] = await Promise.all([
       request<Row>(`/employee/courses/${id}`),
-      getPage("/employee/exams", 1, { course_id: id }),
+      loadExams(),
     ]);
     accept(detail);
-    exams.value = examData.items;
-    examsTotal.value = examData.total;
   } catch (cause) {
     error.value = (cause as Error).message;
   } finally {
     loading.value = false;
+  }
+}
+async function loadExams() {
+  examsError.value = "";
+  try {
+    const examData = await getPage("/employee/exams", 1, { course_id: id });
+    exams.value = examData.items;
+    examsTotal.value = examData.total;
+  } catch (cause) {
+    examsError.value = (cause as Error).message;
   }
 }
 async function start() {
@@ -130,13 +145,6 @@ onMounted(load);
         >← Мои курсы</RouterLink
       >
       <h1 style="margin-top: 12px">{{ course.title || "Курс" }}</h1>
-      <p class="muted">
-        Версия {{ course.version || 1
-        }}<span v-if="course.published_at">
-          · опубликована
-          {{ new Date(course.published_at).toLocaleDateString("ru-RU") }}</span
-        >
-      </p>
       <p>
         {{ category(course.category)
         }}<span v-if="course.duration"> · {{ course.duration }} мин</span> ·
@@ -163,6 +171,12 @@ onMounted(load);
         {{ course.total_exams }}</span
       >
     </p>
+    <div v-if="programStep" class="notice-box">
+      Чтобы подтвердить материалы в текущем цикле, откройте
+      <RouterLink class="link" :to="{ path: '/learn/programs', query: {
+        id: programStep.program_enrollment_id, step: programStep.program_step_id, course: id,
+      } }">этап программы</RouterLink>.
+    </div>
     <div v-if="course.progress_status === 'not_started'" class="notice-box">
       <p>
         Начните курс, чтобы отмечать изученные материалы и сохранять прогресс.
@@ -231,7 +245,7 @@ onMounted(load);
             ><span
               >{{ Number(index) + 1 }}. {{ blockType(block.type)
               }}<span v-if="block.content?.title">
-                · {{ block.content.title }}</span
+                · {{ richTextSummary(block.content.title) }}</span
               ><span v-if="block.completed" class="sr-only"
                 >, изучен</span
               ></span
@@ -292,12 +306,15 @@ onMounted(load);
           </div>
         </section>
         <div v-else class="empty">В курсе пока нет доступных материалов.</div>
-        <section v-if="exams.length" class="learn-section">
+        <section v-if="examsError || exams.length" class="learn-section">
           <h2>Тесты по курсу</h2>
+          <div v-if="examsError" class="error-box" role="alert">
+            {{ examsError }} <button type="button" class="link" @click="loadExams">Повторить</button>
+          </div>
           <p v-if="!course.materials_completed" class="muted small">
             Изучите все материалы курса, чтобы перейти к аттестации.
           </p>
-          <div v-for="exam in exams" :key="exam.id" class="item-row">
+          <div v-for="exam in examsError ? [] : exams" :key="exam.id" class="item-row">
             <div class="item-row-main">
               <RouterLink :to="`/learn/exams/${exam.id}`" class="row-title">{{
                 exam.title

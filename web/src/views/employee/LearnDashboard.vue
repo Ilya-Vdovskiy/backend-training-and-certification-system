@@ -4,36 +4,28 @@ import { RouterLink } from "vue-router";
 import { request, session, type Row } from "../../api";
 import {
   getPage,
-  date,
-  notificationPath,
-  status,
-  statusClass,
   dueLabel,
 } from "../../employee/helpers";
 import EmployeeState from "../../employee/EmployeeState.vue";
 import CourseRow from "../../employee/CourseRow.vue";
 const summary = ref<Row>({}),
-  notices = ref<Row[]>([]),
   exams = ref<Row[]>([]),
   loading = ref(true),
-  error = ref("");
+  error = ref(""),
+  examsError = ref("");
 async function load() {
   loading.value = true;
   error.value = "";
-  try {
-    const [data, notificationData, examData] = await Promise.all([
-      request<Row>("/employee/dashboard"),
-      getPage("/employee/notifications"),
-      getPage("/employee/exams", 1, { status: "available" }),
-    ]);
-    summary.value = data;
-    notices.value = notificationData.items.slice(0, 4);
-    exams.value = examData.items.slice(0, 3);
-  } catch (cause) {
-    error.value = (cause as Error).message;
-  } finally {
-    loading.value = false;
-  }
+  examsError.value = "";
+  const [data, examData] = await Promise.allSettled([
+    request<Row>("/employee/dashboard"),
+    getPage("/employee/exams", 1, { status: "available" }),
+  ]);
+  if (data.status === "fulfilled") summary.value = data.value;
+  else error.value = (data.reason as Error).message;
+  if (examData.status === "fulfilled") exams.value = examData.value.items.slice(0, 3);
+  else examsError.value = (examData.reason as Error).message;
+  loading.value = false;
 }
 onMounted(load);
 </script>
@@ -80,10 +72,10 @@ onMounted(load);
         >Есть просроченные задания: {{ summary.overdue_trainings }}.</strong
       >
       Откройте курсы и тесты, чтобы проверить сроки.
-    </div>
-    <div class="learn-overview-grid">
+    </div></EmployeeState>
+    <div v-if="!loading" class="learn-overview-grid">
       <div>
-        <section>
+        <section v-if="!error">
           <div class="section-heading"><h2>Продолжить обучение</h2></div>
           <CourseRow
             v-if="summary.continue_course"
@@ -104,10 +96,14 @@ onMounted(load);
               >Все тесты →</RouterLink
             >
           </div>
-          <div v-if="!exams.length" class="empty">
+          <div v-if="examsError" class="error-box" role="alert">
+            Не удалось загрузить тесты. {{ examsError }}
+            <button type="button" class="link" @click="load">Повторить</button>
+          </div>
+          <div v-else-if="!exams.length" class="empty">
             Доступных тестов пока нет.
           </div>
-          <div v-for="exam in exams" :key="exam.id" class="item-row">
+          <div v-for="exam in examsError ? [] : exams" :key="exam.id" class="item-row">
             <div class="item-row-main">
               <RouterLink :to="`/learn/exams/${exam.id}`" class="row-title">{{
                 exam.title
@@ -122,36 +118,6 @@ onMounted(load);
       </div>
       <aside>
         <section class="panel">
-          <div class="panel-heading">
-            <div>
-              <h2>Уведомления</h2>
-              <p v-if="summary.unread_notifications">
-                Непрочитанных: {{ summary.unread_notifications }}
-              </p>
-            </div>
-            <RouterLink to="/learn/notifications" class="link small"
-              >Все →</RouterLink
-            >
-          </div>
-          <div v-if="!notices.length" class="empty">
-            Новых событий пока нет.
-          </div>
-          <div v-for="notice in notices" :key="notice.id" class="learn-notice">
-            <span
-              v-if="!notice.read_at"
-              class="learn-unread-dot"
-              aria-label="Не прочитано"
-            ></span>
-            <div class="learn-notice-body">
-              <RouterLink :to="notificationPath(notice)" class="row-title">{{
-                notice.title
-              }}</RouterLink>
-              <p>{{ notice.body }}</p>
-              <span class="muted small">{{ date(notice.created_at) }}</span>
-            </div>
-          </div>
-        </section>
-        <section class="learn-section panel">
           <h2>Ваши результаты</h2>
           <div class="item-row">
             <span>Средний балл</span
@@ -166,6 +132,5 @@ onMounted(load);
           >
         </section>
       </aside>
-    </div></EmployeeState
-  >
+    </div>
 </template>

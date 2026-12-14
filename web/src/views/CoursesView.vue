@@ -1,21 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { RouterLink, useRouter } from "vue-router";
+import { RouterLink } from "vue-router";
 import { ApiError, canEditResource, request, allRows, type Row } from "../api";
 import ActionMenu from "../components/ActionMenu.vue";
 import { usePreferences } from "../preferences";
-const router = useRouter();
-async function cloneCourse(item: Row, independent: boolean) {
-  try {
-    const result = await request<Row>(
-      `/admin/courses/${item.id}/${independent ? "copy" : "revision"}`,
-      { method: "POST", body: {} },
-    );
-    await router.push(`/courses/${result.id}`);
-  } catch (cause) {
-    error.value = (cause as Error).message;
-  }
-}
+import { richTextSummary } from "../richText";
 const items = ref<Row[]>([]),
   loading = ref(true),
   error = ref("");
@@ -128,8 +117,7 @@ watch(status, () => {
               item.title
             }}</RouterLink>
             <div class="row-subtitle">
-              Версия {{ item.version || 1 }} ·
-              {{ item.description || "Без описания"
+              {{ item.description ? richTextSummary(item.description) : "Без описания"
               }}<span
                 v-if="!canEditResource(item.subdivision_ids)"
                 class="readonly-caption"
@@ -172,26 +160,13 @@ watch(status, () => {
             <ActionMenu :label="`Действия: ${item.title}`">
               <RouterLink :to="`/courses/${item.id}`" class="link small"
                 >Открыть</RouterLink
-              ><button
-                v-if="
-                  canEditResource(item.subdivision_ids) &&
-                  item.status !== 'draft'
-                "
-                @click="cloneCourse(item, false)"
-              >
-                Новая версия</button
-              ><button
-                v-if="canEditResource(item.subdivision_ids)"
-                @click="cloneCourse(item, true)"
-              >
-                Копировать курс</button
               ><RouterLink
                 v-if="
                   canEditResource(item.subdivision_ids) &&
                   item.status === 'published'
                 "
                 :to="`/assignments?new=1&course_id=${item.id}&content_type=course`"
-                >Назначить версию {{ item.version || 1 }}</RouterLink
+                >Назначить курс</RouterLink
               ><button
                 v-if="
                   canEditResource(item.subdivision_ids) &&

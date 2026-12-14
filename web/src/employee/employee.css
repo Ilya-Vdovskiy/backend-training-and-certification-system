@@ -95,41 +95,6 @@
   background: var(--accent);
   border-radius: 3px;
 }
-.learn-notice-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
-.learn-notice {
-  padding: 15px 0;
-  border-bottom: 1px solid var(--rule);
-  display: flex;
-  align-items: flex-start;
-  gap: 13px;
-}
-.learn-notice-body {
-  min-width: 0;
-  flex: 1;
-}
-.learn-notice p {
-  margin: 5px 0 7px;
-  color: var(--muted);
-  font-size: 13px;
-}
-.learn-unread-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-  flex: none;
-  margin-top: 7px;
-}
-.learn-notice-head {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-}
 .learn-course-layout {
   display: grid;
   grid-template-columns: 250px minmax(0, 1fr);
@@ -516,9 +481,6 @@
   }
   .learn-block-actions .button {
     min-height: 40px;
-  }
-  .learn-notice-head {
-    align-items: flex-start;
   }
   .learn-profile-meta {
     gap: 16px;

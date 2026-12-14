@@ -741,7 +741,7 @@ paths:
       operationId: employeeCollections
       tags:
       - Employee
-      description: Employee only; own organization, active subdivision and effective resource access.
+      description: Employees can read current materials from active collections in their subdivision scope.
       responses:
         '200':
           description: Success
@@ -794,7 +794,7 @@ paths:
       operationId: employeeCollection
       tags:
       - Employee
-      description: Employee only; own organization, active subdivision and effective resource access.
+      description: Employees can read current materials from active collections in their subdivision scope.
       responses:
         '200':
           description: Success
@@ -848,7 +848,7 @@ paths:
       operationId: employeeMaterials
       tags:
       - Employee
-      description: Employee only; own organization, active subdivision and effective resource access.
+      description: Employees can read current materials from active collections in their subdivision scope.
       responses:
         '200':
           description: Success
@@ -905,7 +905,7 @@ paths:
       operationId: employeeMaterial
       tags:
       - Employee
-      description: Employee only; own organization, active subdivision and effective resource access.
+      description: Employees can read current materials from active collections in their subdivision scope.
       responses:
         '200':
           description: Success
@@ -1011,8 +1011,7 @@ paths:
       operationId: employeeUpdateContacts
       tags:
       - Employee
-      description: Only phone/Telegram/WhatsApp/VK. Omitted values are preserved, null clears a contact. Returns
-        requires_reauth=true; sign in again because the profile revision revokes the current session.
+      description: Only phone/Telegram/WhatsApp/VK. Omitted values are preserved and null clears a contact. Contact updates preserve the current session. A client requests another sign-in only when requires_reauth is explicitly true.
       responses:
         '200':
           description: Success
@@ -1867,6 +1866,7 @@ components:
       required:
       - id
       - collection_id
+      - type
       - name
       - description
       - instructions
@@ -1875,6 +1875,7 @@ components:
       properties:
         id: *id001
         collection_id: *id001
+        type: {type: string, enum: [recipe, service, information]}
         name: *id006
         description:
           anyOf:
@@ -1888,6 +1889,21 @@ components:
           oneOf:
           - type: object
             additionalProperties: true
+            properties:
+              blocks:
+                type: array
+                items:
+                  type: object
+                  required: [type, position, content]
+                  properties:
+                    id: *id001
+                    type: *id006
+                    position: *id007
+                    content: {type: object}
+                    media_asset_id: *id001
+                    media_url:
+                      type: string
+                      description: Employee URL for a file in the employee's scope.
           - type: array
             items: {}
         position: *id007

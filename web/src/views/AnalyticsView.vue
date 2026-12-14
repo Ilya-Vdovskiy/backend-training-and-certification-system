@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import ReportFilters from "../components/ReportFilters.vue";
 import { request, query, type Row, type List } from "../api";
 import { usePreferences } from "../preferences";
+import { richTextSummary } from "../richText";
+import { workforceDate, workforceLabel } from "../workforce";
+const route = useRoute();
 const loading = ref(true),
   resultsLoading = ref(false),
   error = ref(""),
-  analytics = ref<{ summary: Row; daily_activity: Row[] }>({
+  resultsError = ref(""),
+  analytics = ref<{ summary: Row; daily_activity: Row[]; bottlenecks?: Row[]; weak_questions?: Row[] }>({
     summary: {},
     daily_activity: [],
   }),
@@ -22,6 +27,11 @@ const { offset, tab, ...savedFilters } = usePreferences("analytics", {
   to: "",
 });
 const filters = reactive(savedFilters);
+const bottlenecks = computed(() => analytics.value.bottlenecks || []);
+const weakQuestions = computed(() => analytics.value.weak_questions || []);
+watch(() => route.query.tab, (value) => {
+  if (value === "details") tab.value = "details";
+}, { immediate: true });
 const maxValue = computed(() =>
   Math.max(
     1,
@@ -43,8 +53,9 @@ async function load() {
   }
 }
 async function loadResults() {
+  resultsError.value = "";
   if ((filters.from && !filters.to) || (!filters.from && filters.to)) {
-    error.value = "Укажите обе даты периода.";
+    resultsError.value = "Укажите обе даты периода.";
     return;
   }
   resultsLoading.value = true;
@@ -56,7 +67,7 @@ async function loadResults() {
     results.value = data.items || [];
     total.value = data.total || 0;
   } catch (cause) {
-    error.value = (cause as Error).message;
+    resultsError.value = (cause as Error).message;
   } finally {
     resultsLoading.value = false;
   }
@@ -106,12 +117,18 @@ onMounted(() => {
       @click="openResults"
     >
       Результаты тестов
+    </button><button
+      class="tab"
+      :class="{ active: tab === 'details' }"
+      @click="tab = 'details'"
+    >
+      Этапы и вопросы
     </button>
   </div>
-  <div v-if="error" class="error-box" role="alert" style="margin-top: 20px">
-    {{ error }}
+  <div v-if="error && tab !== 'results'" class="error-box" role="alert" style="margin-top: 20px">
+    {{ error }} <button class="link" @click="load">Повторить</button>
   </div>
-  <div v-if="loading && tab === 'activity'" class="loading">
+  <div v-if="loading && tab !== 'results'" class="loading">
     Загружаем аналитику…
   </div>
   <template v-else-if="tab === 'activity' && !error"
@@ -211,6 +228,7 @@ onMounted(() => {
       @update:model-value="Object.assign(filters, $event)"
       @apply="apply"
     />
+    <div v-if="resultsError" class="error-box" role="alert">{{ resultsError }}</div>
     <div v-if="resultsLoading" class="loading">Загружаем результаты…</div>
     <div v-else-if="!results.length" class="empty">
       Результатов по этим условиям пока нет.
@@ -273,6 +291,50 @@ onMounted(() => {
       >
         Далее
       </button>
-    </div></template
-  >
+    </div></template>
+  <div v-else-if="tab === 'details' && !error" class="stack analytics-details">
+    <section class="panel">
+      <div class="panel-heading">
+        <h2>Задержки в программах</h2>
+        <RouterLink class="link" to="/programs">Открыть программы</RouterLink>
+      </div>
+      <div v-if="!bottlenecks.length" class="empty">Просроченных или заблокированных этапов нет.</div>
+      <div v-else class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Сотрудник</th><th>Программа и этап</th><th>Срок</th><th>Состояние</th></tr></thead>
+          <tbody>
+            <tr v-for="row in bottlenecks" :key="row.step_id">
+              <td class="row-title">{{ row.employee_name }}</td>
+              <td>{{ row.program_title }}<div class="row-subtitle">{{ row.step_title }}</div></td>
+              <td>{{ workforceDate(row.due_at) }}</td>
+              <td>{{ row.status === 'blocked' ? workforceLabel(row.status) : 'Просрочено' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><h2>Вопросы с частыми ошибками</h2></div>
+      <div v-if="!weakQuestions.length" class="empty">Ошибочных ответов пока нет.</div>
+      <div v-else class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Тест и вопрос</th><th class="align-right">Ошибки</th><th class="align-right">Доля ошибок</th></tr></thead>
+          <tbody>
+            <tr v-for="row in weakQuestions" :key="`${row.question_id}:${row.question_text}`">
+              <td>
+                <RouterLink class="link" :to="`/exams/${row.exam_id}`">{{ row.exam_title }}</RouterLink>
+                <div class="row-subtitle">{{ richTextSummary(row.question_text || '') }}</div>
+              </td>
+              <td class="align-right numeric">{{ row.incorrect_answers }} из {{ row.answers }}</td>
+              <td class="align-right numeric">{{ row.error_percent }}%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
 </template>
+
+<style scoped>
+.analytics-details { margin-top: 24px; }
+</style>

@@ -22,6 +22,7 @@ def module(name, path):
 
 tools = module("lms_tools", ROOT / "deploy/tools.py")
 production = module("lms_production", ROOT / "scripts/production.py")
+external_check = module("lms_external_check", ROOT / "deploy/external_check.py")
 
 
 class ProductionTests(unittest.TestCase):
@@ -59,6 +60,46 @@ class ProductionTests(unittest.TestCase):
 
 
 class ToolsTests(unittest.TestCase):
+    def test_permission_job_refuses_to_continue_with_missing_mounts(self):
+        mounts = "18 1 8:2 / /media rw - ext4 /dev/sda rw\n"
+        with mock.patch.object(Path, "read_text", return_value=mounts):
+            with mock.patch.object(tools.os, "chown") as chown:
+                with self.assertRaises(tools.OperationError):
+                    tools.permissions()
+        chown.assert_not_called()
+
+    def test_snapshot_payload_accepts_relative_and_legacy_restic_layouts(self):
+        for path in (".", "snapshot", "staging/snapshot"):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                payload = root / path
+                payload.mkdir(parents=True, exist_ok=True)
+                (payload / "manifest.json").write_text("{}")
+                self.assertEqual(tools.snapshot_payload(root), payload)
+
+    def test_snapshot_payload_rejects_an_ambiguous_backup(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "manifest.json").write_text("{}")
+            (root / "snapshot").mkdir()
+            (root / "snapshot/manifest.json").write_text("{}")
+            with self.assertRaises(tools.OperationError):
+                tools.snapshot_payload(root)
+
+    def test_recovery_checks_database_media_references(self):
+        key = "0b19f308-8328-4bc4-a743-90c833fa7d64"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / key
+            with mock.patch.object(tools, "sql", return_value=json.dumps([[key, 3]])):
+                with self.assertRaises(tools.OperationError):
+                    tools.verify_media_links(root, "lms_restore_fixture")
+                target.write_bytes(b"ok")
+                with self.assertRaises(tools.OperationError):
+                    tools.verify_media_links(root, "lms_restore_fixture")
+                target.write_bytes(b"yes")
+                tools.verify_media_links(root, "lms_restore_fixture")
+
     def test_subprocess_failure_never_exposes_dsn_or_sql(self):
         result = subprocess.CompletedProcess([], 1, b"", b"password=private")
         with mock.patch.object(tools.subprocess, "run", return_value=result):
@@ -111,6 +152,20 @@ class ToolsTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"TEST_SECRET": "private", "TEST_SECRET_FILE": "/never/read"}, clear=True):
             with self.assertRaises(tools.OperationError):
                 tools.secret("TEST_SECRET")
+
+
+class ExternalCheckTests(unittest.TestCase):
+    def test_healthy_readiness_does_not_hide_a_stale_offsite_snapshot(self):
+        with mock.patch.dict(os.environ, {"RESTIC_REPOSITORY": "s3:https://storage.example.test/bucket"}, clear=True):
+            with mock.patch.object(external_check, "readiness_status", return_value="ok"):
+                with mock.patch.object(external_check, "snapshot_age", return_value=100000):
+                    with contextlib.redirect_stdout(io.StringIO()) as output:
+                        result = external_check.main([
+                            "--readiness-url", "https://lms.example.test/api/v1/readyz",
+                            "--backup-host", "lms-vps",
+                        ])
+        self.assertEqual(result, 1)
+        self.assertEqual(json.loads(output.getvalue())["offsite"], "stale_or_clock_skew")
 
 
 if __name__ == "__main__":

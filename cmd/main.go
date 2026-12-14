@@ -94,6 +94,9 @@ func main() {
 	coursesHandler := course.New(pool)
 	examsHandler := exam.New(pool)
 	mediaHandler := media.NewHandler(pool)
+	if err := os.MkdirAll(mediaHandler.StoragePath(), 0700); err != nil {
+		logger.Fatal("could not initialize media storage", zap.Error(err))
+	}
 	knowledgeHandler := knowledge.New(pool)
 	learningHandler := learning.New(pool)
 	go learningHandler.Run(ctx)
@@ -115,7 +118,9 @@ func main() {
 		logger.Fatal("production operations and metrics tokens must contain at least 32 bytes")
 	}
 	operationsHandler := operations.New(pool, operationsToken)
+	go operationsHandler.RunMediaCleanup(ctx)
 	workforceHandler := workforce.NewHandler(pool)
+	workforceHandler.SetMaterialRecorder(learning.RecordProgramMaterial)
 	go workforceHandler.Run(ctx)
 	metrics := telemetry.New(metricsToken)
 	metrics.Probe = func() map[string]float64 {
@@ -139,6 +144,7 @@ func main() {
 		core_http_middleware.Trace(),
 		core_http_middleware.Panic(),
 		core_http_middleware.CORS(strings.Split(os.Getenv("CORS_ORIGINS"), ",")),
+		operations.GuardWrites,
 		core_http_middleware.Authenticate(authHandler),
 		operationsHandler.Access,
 		operationsHandler.Audit,
@@ -148,15 +154,7 @@ func main() {
 		core_http_server.NewRoute(http.MethodGet, "/healthz", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		}),
-		core_http_server.NewRoute(http.MethodGet, "/readyz", func(w http.ResponseWriter, r *http.Request) {
-			ctx, cancel := context.WithTimeout(r.Context(), pool.OpTimeout())
-			defer cancel()
-			if err := pool.Pool.Ping(ctx); err != nil {
-				w.WriteHeader(http.StatusServiceUnavailable)
-				return
-			}
-			w.WriteHeader(http.StatusNoContent)
-		}),
+		core_http_server.NewRoute(http.MethodGet, "/readyz", readiness(pool, mediaHandler.StoragePath())),
 	)
 	apiVersionRouter.RegisterRoutes(authHandler.Routes()...)
 	apiVersionRouter.RegisterRoutes(organizationsHandler.Routes()...)

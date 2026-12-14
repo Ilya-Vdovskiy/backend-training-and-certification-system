@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { Client, organization, user, rows, checks } from "./qa-helpers.mjs";
 const superClient = new Client("wf.platform");
 const state = {};
+const out = process.env.QA_WORKFORCE_OUT_DIR || "out/qa-workforce";
 const cyclesReady = process.env.QA_CYCLES_READY === "1";
 const key = `wf-${Date.now().toString(36)}`;
 function equal(actual, want, message) {
@@ -15,8 +16,6 @@ function clock(org, id, action) {
   const result = spawnSync("go", ["run", "scripts/qa-workforce-clock.go"], {
     env: {
       ...process.env,
-      GOCACHE: "/tmp/training-go-build",
-      WORKFORCE_QA_DB: "training_qa_release_20261120",
       WORKFORCE_QA_ORGANIZATION: org,
       WORKFORCE_QA_RESOURCE: id,
       WORKFORCE_QA_ACTION: action,
@@ -33,7 +32,7 @@ const programBody = (sub, position, course, extra = {}) => ({
   base_date: "enrollment",
   recurrence_days: null,
   is_active: true,
-  position_ids: [position],
+  position_names: [position],
   steps: [
     {
       title: "Материал первого дня",
@@ -66,38 +65,20 @@ async function main() {
       201,
     );
   const trainee = await user(owner, `${key}-trainee`, deptA.id),
-    mentor = await user(owner, `${key}-mentor`, deptA.id),
+    unrelated = await user(owner, `${key}-unrelated`, deptA.id),
     other = await user(owner, `${key}-other`, deptB.id),
-    admin = await user(owner, `${key}-admin`, deptA.id, "admin", [deptA.id]),
-    expire = await user(owner, `${key}-expire`, deptA.id);
-  const position = await owner.post("/admin/positions", {
-    name: "Повар QA",
-    description: "Производственная должность",
-    is_active: true,
-  });
-  state.position_id = position.id;
-  await admin.client.post(
-    "/admin/positions",
-    { name: "Запрещено", is_active: true },
-    403,
-  );
-  await trainee.client.get("/admin/positions", 403);
-  for (const account of [trainee.account, other.account, expire.account])
-    await owner.call("PUT", "/admin/position-memberships", {
-      user_id: account.id,
-      position_id: position.id,
-    });
-  await admin.client.call(
-    "PUT",
-    "/admin/position-memberships",
-    { user_id: other.account.id, position_id: position.id },
-    404,
-  );
-  assert(
-    rows(await admin.client.get("/admin/position-memberships")).every(
-      (x) => x.subdivision_id === deptA.id,
-    ),
-  );
+    admin = await user(owner, `${key}-admin`, deptA.id, "admin", [deptA.id]);
+  const position = "Повар QA";
+  for (const account of [trainee.account, other.account]) {
+    const updated = await owner.call("PATCH", `/admin/users/${account.id}`, { position });
+    equal(updated.position, position, "Position was not stored in the employee profile");
+  }
+  for (const path of ["/admin/positions", "/admin/competencies", "/admin/practice-templates", "/admin/workforce-analytics"]) {
+    await owner.get(path, 404);
+  }
+  for (const path of ["/employee/skills", "/employee/mentoring"]) {
+    await trainee.client.get(path, 404);
+  }
   const courseInput = {
     title: "Безопасная станция QA",
     description: "Учебный материал",
@@ -123,17 +104,17 @@ async function main() {
   state.course_id = course.id;
   await admin.client.post(
     "/admin/programs",
-    programBody(deptB.id, position.id, course.id),
+    programBody(deptB.id, position, course.id),
     403,
   );
   await owner.post(
     "/admin/programs",
-    programBody(deptB.id, position.id, course.id),
+    programBody(deptB.id, position, course.id),
     400,
   );
   const program = await admin.client.post(
     "/admin/programs",
-    programBody(deptA.id, position.id, course.id),
+    programBody(deptA.id, position, course.id),
   );
   state.program_id = program.id;
   await foreign.get(`/admin/programs/${program.id}`, 404);
@@ -147,6 +128,12 @@ async function main() {
     { user_id: other.account.id },
     404,
   );
+  await owner.post(
+    `/admin/programs/${program.id}/enroll`,
+    { user_id: unrelated.account.id },
+    404,
+  );
+  equal((await owner.get(`/admin/programs/${program.id}`)).position_names[0], position);
   const first = await owner.post(`/admin/programs/${program.id}/enroll`, {
     user_id: trainee.account.id,
   });
@@ -175,7 +162,7 @@ async function main() {
     assignments.length,
     "worker repeated run duplicated assignments",
   );
-  const edited = programBody(deptA.id, position.id, course.id);
+  const edited = programBody(deptA.id, position, course.id);
   edited.steps.push({
     title: "Завтрашний этап",
     course_id: course.id,
@@ -201,196 +188,87 @@ async function main() {
     "completed",
     "actual material evidence did not complete course-only program",
   );
-  const rubric = {
-    title: "Подготовка станции",
-    subdivision_id: deptA.id,
-    is_active: true,
-    steps: [
-      { id: "clean", text: "Очищает поверхность", required: true },
-      { id: "present", text: "Проверяет оформление", required: false },
-    ],
-  };
-  const template = await admin.client.post("/admin/practice-templates", rubric);
-  await admin.client.post(
-    "/admin/practice-templates",
-    { ...rubric, subdivision_id: null },
-    403,
-  );
-  const comp = await admin.client.post("/admin/competencies", {
-    title: "Подготовка рабочего места",
-    subdivision_id: deptA.id,
-    position_id: position.id,
-    course_id: null,
-    exam_id: null,
-    practice_template_id: template.id,
-    validity_days: 1,
-    is_active: true,
+  equal((await trainee.client.get(`/employee/courses/${course.id}`)).progress_status, "completed");
+  assert(rows(await trainee.client.get("/employee/notifications")).some(n => n.content_type === "program" && n.resource_id === first.id));
+
+  const delayed = await owner.post("/admin/programs", {
+    ...programBody(deptA.id, position.toUpperCase(), course.id),
+    title: "Проверка задержек QA",
   });
-  state.competency_id = comp.id;
-  const practice = (
-    target = trainee.account.id,
-    mentorID = mentor.account.id,
-  ) => ({
-    template_id: template.id,
-    user_id: target,
-    mentor_id: mentorID,
-    competency_id: comp.id,
-    due_at: null,
+  const delayedCycle = await owner.post(`/admin/programs/${delayed.id}/enroll`, { user_id: trainee.account.id });
+  const archived = await owner.post(`/admin/courses/${course.id}/archive`);
+  equal(archived.status, "archived", "assigned course can be closed explicitly");
+  await owner.post(`/admin/programs/${delayed.id}/run`);
+  const analytics = await admin.client.get("/admin/analytics");
+  assert.ok(analytics.bottlenecks.some((row) => row.enrollment_id === delayedCycle.id), "Blocked program stage missing from analytics");
+  assert.ok(Array.isArray(analytics.weak_questions));
+  assert.equal(analytics.expiring_competencies, undefined);
+  assert.ok(!(await foreign.get("/admin/analytics")).bottlenecks.some((row) => row.enrollment_id === delayedCycle.id));
+  await trainee.client.get(`/employee/courses/${course.id}`, 404);
+  const restored = await owner.post(`/admin/courses/${course.id}/restore`);
+  equal(restored.status, "published", "restoring an archived course resumes access");
+
+  const sharedExam = await owner.post("/admin/exams", {
+    title: "Проверка двух программ QA",
+    passing_score_percent: 100,
+    max_attempts: 1,
+    subdivision_ids: [deptA.id],
+    questions: [{type: "single_choice", question_text: "Выберите правильный ответ", position: 1, points: 1,
+      options: [{option_text:"Да",position:1,is_correct:true},{option_text:"Нет",position:2,is_correct:false}]}],
+  }, 201);
+  const examProgram = (title) => programBody(deptA.id, position, null, {
+    title,
+    steps: [{title, exam_id: sharedExam.id, course_id: null, offset_days: 0, due_days: 1}],
   });
-  await owner.post(
-    "/admin/practice-assignments",
-    practice(trainee.account.id, trainee.account.id),
-    400,
-  );
-  await admin.client.post(
-    "/admin/practice-assignments",
-    practice(other.account.id),
-    404,
-  );
-  const assessment = await owner.post(
-    "/admin/practice-assignments",
-    practice(),
-  );
-  state.practice_id = assessment.id;
-  await owner.call("PUT", `/admin/practice-templates/${template.id}`, {
-    ...rubric,
-    steps: [
-      ...rubric.steps,
-      { id: "new", text: "Новый критерий", required: true },
-    ],
-  });
-  const pinned = rows(await mentor.client.get("/employee/mentoring")).find(
-    (x) => x.id === assessment.id,
-  );
-  equal(pinned.template_version, 1);
-  equal(pinned.rubric.length, 2, "updated rubric changed assigned snapshot");
-  equal(
-    rows(await trainee.client.get("/employee/mentoring")).length,
-    0,
-    "trainee has mentor grant to self",
-  );
-  await trainee.client.post(
-    `/employee/mentoring/${assessment.id}/submit`,
-    {
-      outcome: "passed",
-      checklist: { clean: true, present: true },
-      notes: "self",
-    },
-    404,
-  );
-  await owner.post(
-    `/admin/practice-assignments/${assessment.id}/submit`,
-    {
-      outcome: "passed",
-      checklist: { clean: true, present: true },
-      notes: "wrong mentor",
-    },
-    404,
-  );
-  await mentor.client.post(
-    `/employee/mentoring/${assessment.id}/submit`,
-    {
-      outcome: "passed",
-      checklist: { clean: false, present: true },
-      notes: "required missing",
-    },
-    400,
-  );
-  await mentor.client.post(`/employee/mentoring/${assessment.id}/submit`, {
-    outcome: "passed",
-    checklist: { clean: true, present: false },
-    notes: "Работает безопасно",
-  });
-  await mentor.client.post(
-    `/employee/mentoring/${assessment.id}/submit`,
-    {
-      outcome: "failed",
-      checklist: { clean: false, present: false },
-      notes: "overwrite",
-    },
-    409,
-  );
-  const ownSkill = () =>
-    trainee.client
-      .get("/employee/skills")
-      .then(rows)
-      .then((x) => x.find((x) => x.id === comp.id));
-  equal((await ownSkill()).state, "ready");
-  const adminMatrix = rows(await admin.client.get("/admin/competency-matrix"));
-  assert(adminMatrix.every((x) => x.employee_subdivision_id === deptA.id));
-  equal(rows(await other.client.get("/employee/skills")).length, 0);
-  const fail = await owner.post("/admin/practice-assignments", practice());
-  await mentor.client.post(`/employee/mentoring/${fail.id}/submit`, {
-    outcome: "failed",
-    checklist: { clean: false, present: true, new: false },
-    notes: "Нужна повторная подготовка",
-  });
+  const enrollments = [];
+  for (const title of ["Первая программа QA", "Вторая программа QA"]) {
+    const testProgram = await owner.post("/admin/programs", examProgram(title));
+    const enrollment = await owner.post(`/admin/programs/${testProgram.id}/enroll`, {user_id: trainee.account.id});
+    await owner.post(`/admin/programs/${testProgram.id}/run`);
+    enrollments.push({program: testProgram.id, enrollment: enrollment.id});
+  }
+  const examPath = `/employee/exams/${sharedExam.id}`;
+  async function completeExamStep(target) {
+    const summary = await trainee.client.get(examPath);
+    equal(summary.program_enrollment_id, target.enrollment, "Shared exam targeted the wrong training step");
+    equal(summary.remaining_attempts, 1, "A different training step consumed this step's attempt budget");
+    const attempt = await trainee.client.post(`${examPath}/attempts`, undefined, 201);
+    equal(attempt.cycle_attempt_number, 1);
+    const correct = sharedExam.questions[0].options.find(option => option.is_correct);
+    await trainee.client.call("PUT", `/employee/attempts/${attempt.id}/answers`, {answers:[{
+      question_id:sharedExam.questions[0].id, selected_option_ids:[correct.id],
+    }]});
+    equal((await trainee.client.post(`/employee/attempts/${attempt.id}/submit`)).status, "passed");
+    return attempt.id;
+  }
+  for (const [index, target] of enrollments.entries()) {
+    await completeExamStep(target);
+    for (const registered of enrollments) await owner.post(`/admin/programs/${registered.program}/run`);
+    equal((await trainee.client.get(`/employee/programs/${target.enrollment}`)).status, "completed");
+    if (index === 0) equal((await trainee.client.get(`/employee/programs/${enrollments[1].enrollment}`)).status, "active");
+  }
   if (cyclesReady) {
-    equal(
-      (await ownSkill()).state,
-      "pending_practice",
-      "fresh practical fail must remove readiness",
-    );
-    equal((await ownSkill()).practice_outcome, "failed");
+    const recurring = await owner.post("/admin/programs", {
+      ...examProgram("Повторная аттестация QA"), kind: "recertification", recurrence_days: 1,
+    });
+    const first = await owner.post(`/admin/programs/${recurring.id}/enroll`, {user_id: trainee.account.id});
+    await owner.post(`/admin/programs/${recurring.id}/run`);
+    const historicalAttempt = await completeExamStep({enrollment: first.id});
+    await owner.post(`/admin/programs/${recurring.id}/run`);
+    clock(alpha.org.id, historicalAttempt, "legacy-attempt");
+    const history = await trainee.client.get(examPath);
+    equal(history.program_enrollment_id, first.id);
+    equal(history.can_start, false, "A completed program lost pre-upgrade evidence");
+    clock(alpha.org.id, first.id, "advance-cycle");
+    const next = await owner.post(`/admin/programs/${recurring.id}/enroll`, {user_id: trainee.account.id});
+    assert.notEqual(next.id, first.id);
+    await owner.post(`/admin/programs/${recurring.id}/run`);
+    equal((await trainee.client.get(`/employee/programs/${first.id}`)).status, "completed");
+    equal((await trainee.client.get(`/employee/programs/${next.id}`)).status, "active");
+    await completeExamStep({enrollment: next.id});
+    await owner.post(`/admin/programs/${recurring.id}/run`);
+    equal((await trainee.client.get(`/employee/programs/${next.id}`)).status, "completed");
   }
-  const recovered = await owner.post("/admin/practice-assignments", practice());
-  await mentor.client.post(`/employee/mentoring/${recovered.id}/submit`, {
-    outcome: "passed",
-    checklist: { clean: true, present: false, new: true },
-    notes: "Навык восстановлен",
-  });
-  equal((await ownSkill()).state, "ready");
-  const expiring = await owner.post(
-    "/admin/practice-assignments",
-    practice(expire.account.id),
-  );
-  await mentor.client.post(`/employee/mentoring/${expiring.id}/submit`, {
-    outcome: "passed",
-    checklist: { clean: true, present: true, new: true },
-    notes: "Проверка срока",
-  });
-  clock(alpha.org.id, expiring.id, "expire-practice");
-  state.expired_practice_id = expiring.id;
-  equal(
-    rows(await expire.client.get("/employee/skills")).find(
-      (x) => x.id === comp.id,
-    ).state,
-    "expired",
-    "aged practical evidence must expire",
-  );
-  const analytics = await admin.client.get("/admin/workforce-analytics");
-  assert(
-    analytics.expiring_competencies.some(
-      (x) => x.user_id === expire.account.id,
-    ),
-  );
-  assert(
-    Array.isArray(analytics.weak_questions) &&
-      Array.isArray(analytics.bottlenecks),
-  );
-  await owner.post(`/admin/courses/${course.id}/archive`);
-  await owner.post(`/admin/programs/${program.id}/run`);
-  const expiryProgram = rows(
-    await expire.client.get("/employee/programs"),
-  ).find((x) => x.program_id === program.id);
-  if (expiryProgram) {
-    const blocked = await expire.client.get(
-      `/employee/programs/${expiryProgram.id}`,
-    );
-    assert(
-      blocked.steps.every(
-        (x) =>
-          x.status === "blocked" ||
-          x.status === "completed" ||
-          x.status === "queued",
-      ),
-    );
-    assert(
-      blocked.steps.every((x) => !x.materials.length),
-      "archived course material leaked",
-    );
-  }
-  state.latest_practical_outcome_verified = cyclesReady;
 }
 try {
   await main();
@@ -402,9 +280,9 @@ try {
     }),
   );
 } finally {
-  await mkdir("out/qa-workforce", { recursive: true });
+  await mkdir(out, { recursive: true });
   await writeFile(
-    "out/qa-workforce/result.json",
+    `${out}/result.json`,
     JSON.stringify({ state, checks }, null, 2) + "\n",
     { mode: 0o600 },
   );

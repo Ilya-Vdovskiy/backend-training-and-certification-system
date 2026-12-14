@@ -3,6 +3,7 @@ import { ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { login, restoreSession, session } from "../api";
 import { theme, toggleTheme } from "../theme";
+import { returnPath } from "../navigation";
 const route = useRoute(),
   router = useRouter();
 const username = ref(""),
@@ -10,20 +11,13 @@ const username = ref(""),
   loading = ref(false),
   error = ref(session.restoreError),
   showPassword = ref(false);
-function nextPath() {
-  return typeof route.query.next === "string" &&
-    route.query.next.startsWith("/") &&
-    !route.query.next.startsWith("//")
-    ? route.query.next
-    : "/";
-}
 async function retryRestore() {
   if (loading.value) return;
   loading.value = true;
   error.value = "";
   try {
     await restoreSession();
-    if (session.user) await router.replace(nextPath());
+    if (session.user) await router.replace(returnPath(route.query.next));
     else error.value = "Сеанс завершён. Войдите снова.";
   } catch (cause) {
     error.value = (cause as Error).message;
@@ -37,7 +31,7 @@ async function submit() {
   error.value = "";
   try {
     await login(username.value.trim(), password.value);
-    await router.replace(nextPath());
+    await router.replace(returnPath(route.query.next));
   } catch (cause) {
     error.value = (cause as Error).message;
   } finally {
@@ -71,6 +65,8 @@ async function submit() {
         <div
           v-if="
             route.query.reason === 'profile-updated' ||
+            route.query.reason === 'login-updated' ||
+            route.query.reason === 'subdivision-archived' ||
             route.query.reason === 'password-updated'
           "
           class="notice-box success-box"
@@ -79,7 +75,11 @@ async function submit() {
           {{
             route.query.reason === "profile-updated"
               ? "Контакты сохранены. Войдите снова, чтобы продолжить."
-              : "Пароль изменён. Войдите с новым паролем."
+              : route.query.reason === "login-updated"
+                ? "Логин изменён. Войдите с новым логином."
+                : route.query.reason === "subdivision-archived"
+                  ? "Подразделение в архиве. Войдите снова после переноса вашей учётной записи."
+                  : "Пароль изменён. Войдите с новым паролем."
           }}
         </div>
         <div v-if="error" class="error-box" role="alert">{{ error }}</div>

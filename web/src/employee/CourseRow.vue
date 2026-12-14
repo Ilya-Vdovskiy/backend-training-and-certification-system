@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { RouterLink } from "vue-router";
 import { type Row } from "../api";
+import { richTextSummary } from "../richText";
 import ProgressBar from "./ProgressBar.vue";
 import { status, statusClass, category, dueLabel, overdue } from "./helpers";
 defineProps<{ course: Row }>();
@@ -10,7 +11,7 @@ defineProps<{ course: Row }>();
     <div class="learn-course-main">
       <div class="learn-row-kinds">
         <span class="muted small"
-          >Версия {{ course.version || 1 }} · {{ category(course.category)
+          >{{ category(course.category)
           }}<span v-if="course.duration">
             · {{ course.duration }} мин</span
           ></span
@@ -22,7 +23,7 @@ defineProps<{ course: Row }>();
         course.title
       }}</RouterLink>
       <p v-if="course.description" class="learn-row-description">
-        {{ course.description.replace(/[*_#`]/g, "") }}
+        {{ richTextSummary(course.description).replace(/[*_#`]/g, "") }}
       </p>
       <ProgressBar :value="course.progress_percent || 0" /><span
         class="small"

@@ -23,6 +23,10 @@ const notificationCTE = accessCTE + `, training_notifications AS (
  UNION ALL
  SELECT 'result:'||a.id::text||':'||a.status::text,'result',CASE WHEN a.status='pending_review' THEN 'Ответ отправлен на проверку' WHEN a.status='passed' THEN 'Тест пройден' ELSE 'Результат теста' END,COALESCE(a.snapshot->>'title',e.title),a.id,'attempt',COALESCE(a.reviewed_at,a.finished_at)
  FROM lmsapp.exam_attempts a JOIN lmsapp.exams e ON e.id=a.exam_id AND e.organization_id=a.organization_id JOIN me ON me.id=a.user_id WHERE a.organization_id=$1 AND a.status<>'in_progress'
+ UNION ALL
+ SELECT 'program:'||n.id::text,n.kind,n.title,n.body,n.enrollment_id,'program',n.created_at
+ FROM lmsapp.workforce_notifications n JOIN me ON me.id=n.user_id
+ WHERE n.organization_id=$1
 ), notification_rows AS(SELECT * FROM unfiltered_notifications WHERE COALESCE((SELECT in_app_notifications FROM lmsapp.organization_settings WHERE organization_id=$1),true))`
 
 type Notification struct {

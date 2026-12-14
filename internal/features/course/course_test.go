@@ -38,12 +38,20 @@ func TestRoutesRejectUnauthenticatedAndEmployee(t *testing.T) {
 }
 
 func TestInputValidateNestedPositionsAndContent(t *testing.T) {
-	valid := Input{Title: "Safety", Category: "mandatory", Modules: []Module{{Title: "Introduction", Position: 1, Blocks: []Block{{Type: "text", Position: 1, Content: json.RawMessage(`{"text":"hello"}`)}}}}}
+	valid := Input{Title: "Safety", Category: "mandatory", Modules: []Module{{ID: uuid.New(), Title: "Introduction", Position: 1, Blocks: []Block{{ID: uuid.New(), Type: "text", Position: 1, Content: json.RawMessage(`{"text":"hello"}`)}}}}}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid course: %v", err)
 	}
 	cases := map[string]func(*Input){
 		"duplicate module position": func(v *Input) { v.Modules = append(v.Modules, Module{Title: "Second", Position: 1}) },
+		"duplicate module ID": func(v *Input) {
+			v.Modules = append(v.Modules, Module{ID: v.Modules[0].ID, Title: "Second", Position: 2})
+		},
+		"duplicate block ID": func(v *Input) {
+			block := v.Modules[0].Blocks[0]
+			block.Position = 2
+			v.Modules[0].Blocks = append(v.Modules[0].Blocks, block)
+		},
 		"empty block content":       func(v *Input) { v.Modules[0].Blocks[0].Content = json.RawMessage(`{}`) },
 		"wrong block content shape": func(v *Input) { v.Modules[0].Blocks[0].Content = json.RawMessage(`[]`) },
 		"media block without asset": func(v *Input) { v.Modules[0].Blocks[0].Type = "video" },

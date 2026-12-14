@@ -35,16 +35,23 @@ type ExamSummary struct {
 	ProgramStepID       *uuid.UUID `json:"program_step_id"`
 }
 
-const examSummarySelect = `SELECT e.id,e.title,e.description,e.course_id,c.title,(SELECT count(*)::int FROM lmsapp.questions q WHERE q.organization_id=$1 AND q.exam_id=e.id),e.passing_score_percent,e.max_attempts,e.time_limit_minutes,
- (SELECT count(*)::int FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status<>'cancelled' AND (cycle.available_at IS NULL OR a.started_at>=cycle.available_at)),
- (SELECT max(a.score_percent) FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status IN('passed','failed') AND (cycle.available_at IS NULL OR a.started_at>=cycle.available_at)),
- latest.status::text,latest.id,(SELECT a.id FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status='in_progress' AND (cycle.available_at IS NULL OR a.started_at>=cycle.available_at) ORDER BY a.attempt_number DESC LIMIT 1),
+// Before step IDs were introduced, completion was inferred from timestamps.
+// Preserve that evidence only for steps already recorded as completed.
+const examCycleEvidence = ` (cycle.id IS NULL OR a.started_at>=cycle.available_at AND (
+ a.workforce_step_id=cycle.id OR cycle.status='completed' AND a.workforce_step_id IS NULL
+ AND a.status='passed' AND COALESCE(a.reviewed_at,a.finished_at)<=cycle.completed_at
+ )) `
+
+const examSummarySelect = `SELECT e.id,e.title,e.description,e.course_id,c.title,(SELECT count(*)::int FROM lmsapp.active_questions q WHERE q.organization_id=$1 AND q.exam_id=e.id),e.passing_score_percent,e.max_attempts,e.time_limit_minutes,
+ (SELECT count(*)::int FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status<>'cancelled' AND ` + examCycleEvidence + `),
+ (SELECT max(a.score_percent) FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status IN('passed','failed') AND ` + examCycleEvidence + `),
+ latest.status::text,latest.id,(SELECT a.id FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status='in_progress' AND ` + examCycleEvidence + ` ORDER BY a.attempt_number DESC LIMIT 1),
  COALESCE(cycle.due_at,(SELECT min(a.due_at) FROM assigned a WHERE a.exam_id=e.id OR a.course_id=e.course_id)),
  CASE WHEN e.course_id IS NULL THEN true
- WHEN cycle.course_id IS NOT NULL THEN EXISTS(SELECT 1 FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=e.course_id) AND NOT EXISTS(SELECT 1 FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=e.course_id AND NOT EXISTS(SELECT 1 FROM lmsapp.workforce_step_material_reads done WHERE done.organization_id=$1 AND done.step_id=cycle.id AND done.lesson_block_id=b.id AND done.completed_at>=cycle.available_at))
- ELSE EXISTS(SELECT 1 FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=e.course_id) AND NOT EXISTS(SELECT 1 FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=e.course_id AND NOT EXISTS(SELECT 1 FROM lmsapp.user_course_progress p WHERE p.organization_id=$1 AND p.user_id=$2 AND p.lesson_block_id=b.id AND p.status='completed')) END,
- EXISTS(SELECT 1 FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status='passed' AND (cycle.available_at IS NULL OR a.started_at>=cycle.available_at)),cycle.available_at,cycle.enrollment_id,cycle.id
- FROM visible_exams e LEFT JOIN lmsapp.courses c ON c.id=e.course_id AND c.organization_id=$1 ` + examCycleJoin + ` LEFT JOIN LATERAL(SELECT a.id,a.status FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND (cycle.available_at IS NULL OR a.started_at>=cycle.available_at) ORDER BY a.attempt_number DESC LIMIT 1)latest ON true`
+ WHEN cycle.course_id IS NOT NULL THEN EXISTS(SELECT 1 FROM lmsapp.active_lesson_blocks b JOIN lmsapp.active_course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=e.course_id) AND NOT EXISTS(SELECT 1 FROM lmsapp.active_lesson_blocks b JOIN lmsapp.active_course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=e.course_id AND NOT EXISTS(SELECT 1 FROM lmsapp.workforce_step_material_reads done WHERE done.organization_id=$1 AND done.step_id=cycle.id AND done.lesson_block_id=b.id AND done.completed_at>=cycle.available_at))
+ ELSE EXISTS(SELECT 1 FROM lmsapp.active_lesson_blocks b JOIN lmsapp.active_course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=e.course_id) AND NOT EXISTS(SELECT 1 FROM lmsapp.active_lesson_blocks b JOIN lmsapp.active_course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=e.course_id AND NOT EXISTS(SELECT 1 FROM lmsapp.user_course_progress p WHERE p.organization_id=$1 AND p.user_id=$2 AND p.lesson_block_id=b.id AND p.status='completed')) END,
+ EXISTS(SELECT 1 FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status='passed' AND ` + examCycleEvidence + `),cycle.available_at,cycle.enrollment_id,cycle.id
+ FROM visible_exams e LEFT JOIN lmsapp.courses c ON c.id=e.course_id AND c.organization_id=$1 ` + examCycleJoin + ` LEFT JOIN LATERAL(SELECT a.id,a.status FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND ` + examCycleEvidence + ` ORDER BY a.attempt_number DESC LIMIT 1)latest ON true`
 
 func scanExam(row pool.Row) (ExamSummary, error) {
 	var e ExamSummary
@@ -141,7 +148,7 @@ func (h *Handler) exams(w http.ResponseWriter, r *http.Request) {
 
 	const filter = ` WHERE ($3='' OR strpos(lower(title||' '||COALESCE(description,'')),lower($3))>0) AND ($4::uuid IS NULL OR course_id=$4)
  AND ($5='all' OR $5=latest_status OR $5='available' AND question_count>0 AND materials AND NOT passed AND latest_status IS DISTINCT FROM 'pending_review' AND (max_attempts IS NULL OR attempts_used<max_attempts OR active_attempt_id IS NOT NULL))`
-	stats := accessCTE + `, exam_stats(id,title,description,course_id,course_title,question_count,passing_score,max_attempts,time_limit_minutes,attempts_used,best_score,latest_status,latest_attempt_id,active_attempt_id,due_at,materials,passed) AS (` + examSummarySelect + `)`
+	stats := accessCTE + `, exam_stats(id,title,description,course_id,course_title,question_count,passing_score,max_attempts,time_limit_minutes,attempts_used,best_score,latest_status,latest_attempt_id,active_attempt_id,due_at,materials,passed,cycle_started_at,program_enrollment_id,program_step_id) AS (` + examSummarySelect + `)`
 	var total int
 	if err = h.db.QueryRow(ctx, stats+` SELECT count(*) FROM exam_stats`+filter, p.OrganizationID, p.UserID, query, courseID, status).Scan(&total); err != nil {
 		respond(w, err)

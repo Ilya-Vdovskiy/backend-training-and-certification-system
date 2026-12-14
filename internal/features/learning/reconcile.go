@@ -7,6 +7,7 @@ import (
 	"time"
 
 	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/maintenance"
 	pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool"
 	"github.com/google/uuid"
 )
@@ -62,6 +63,11 @@ func (h *Handler) reconcileAttempt(ctx context.Context, p coreauth.Principal, id
 	return tx.Commit(ctx)
 }
 func (h *Handler) reconcileEmployee(ctx context.Context, p coreauth.Principal) error {
+	release, ok := maintenance.Default.Enter()
+	if !ok {
+		return nil // Lists can still show the last persisted state during a backup.
+	}
+	defer release()
 	rows, err := h.db.Query(ctx, `SELECT id FROM lmsapp.exam_attempts WHERE organization_id=$1 AND user_id=$2 AND status='in_progress' ORDER BY started_at LIMIT 100`, p.OrganizationID, p.UserID)
 	if err != nil {
 		return err
@@ -104,6 +110,11 @@ func (h *Handler) Run(ctx context.Context) {
 	}
 }
 func (h *Handler) sweep(parent context.Context) {
+	release, ok := maintenance.Default.Enter()
+	if !ok {
+		return
+	}
+	defer release()
 	ctx, cancel := context.WithTimeout(parent, h.db.OpTimeout())
 	rows, err := h.db.Query(ctx, `SELECT organization_id,user_id,id FROM lmsapp.exam_attempts WHERE status='in_progress' AND (deadline_at<=NOW() OR id>$1) ORDER BY CASE WHEN deadline_at<=NOW() THEN 0 ELSE 1 END,id LIMIT 100`, h.sweepAfter)
 	if err != nil {

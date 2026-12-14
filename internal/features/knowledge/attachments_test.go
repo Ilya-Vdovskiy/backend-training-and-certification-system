@@ -33,7 +33,9 @@ func (r attachmentRow) Scan(dest ...any) error {
 	}
 	*dest[0].(*[]uuid.UUID) = r.scope
 	*dest[1].(*string) = "image"
-	*dest[2].(*string) = "/api/v1/admin/media/canonical/content"
+	if len(dest) > 2 {
+		*dest[2].(*string) = "/api/v1/admin/media/canonical/content"
+	}
 	return nil
 }
 func TestKnowledgeAttachmentsRespectTenantAndVisibility(t *testing.T) {
@@ -61,5 +63,43 @@ func TestKnowledgeAttachmentsRespectTenantAndVisibility(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestKnowledgeBlocksUseCourseValidationAndFileScope(t *testing.T) {
+	org, subdivision, file := uuid.New(), uuid.New(), uuid.New()
+	p := coreauth.Principal{Role: "owner", OrganizationID: org}
+	content := json.RawMessage(`{"blocks":[{"type":"image","position":1,"content":{"caption":"Фото"},"media_asset_id":"` + file.String() + `","media_url":"https://test.invalid/untrusted"}]}`)
+	input := ItemInput{Name: "Материал", Position: 1, Content: content}
+	if err := input.Validate(); err != nil {
+		t.Fatalf("valid content block: %v", err)
+	}
+
+	q := attachmentQuery{org: org, scope: []uuid.UUID{subdivision}}
+	if _, err := attachmentsForScope(context.Background(), q, p, nil, content); !errors.Is(err, resourcescope.ErrForbidden) {
+		t.Fatalf("private image accepted in unscoped material: %v", err)
+	}
+	scope := []uuid.UUID{subdivision}
+	normalized, err := attachmentsForScope(context.Background(), q, p, scope, content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Blocks []struct {
+			ID       uuid.UUID `json:"id"`
+			AssetID  uuid.UUID `json:"media_asset_id"`
+			MediaURL string    `json:"media_url"`
+		} `json:"blocks"`
+	}
+	if err = json.Unmarshal(normalized, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Blocks) != 1 || result.Blocks[0].ID == uuid.Nil || result.Blocks[0].AssetID != file || result.Blocks[0].MediaURL != "" {
+		t.Fatalf("unexpected normalized block: %s", normalized)
+	}
+
+	input.Content = json.RawMessage(`{"blocks":[{"type":"checklist","position":1,"content":{"items":[]}}]}`)
+	if err = input.Validate(); err == nil {
+		t.Fatal("material accepts an invalid checklist")
 	}
 }

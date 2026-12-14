@@ -41,6 +41,54 @@ function setSessionUser(user: Row) {
 }
 
 const csrfHeader = { "X-CSRF-Guard": "1" };
+let sessionCheck: { revision: number; pending: Promise<void> } | undefined;
+
+async function checkSessionAfterUnauthorized(revision: number) {
+  if (!session.user || session.revision !== revision) return;
+  if (sessionCheck?.revision === revision) return sessionCheck.pending;
+
+  const pending = (async () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    const options = {
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: controller.signal,
+    } as const;
+    try {
+      let response = await fetch("/api/v1/auth/me", options);
+      if (session.revision !== revision) return;
+      if (response.status === 401 && session.platform) {
+        const restored = await fetch("/api/v1/auth/return", {
+          ...options,
+          method: "POST",
+          headers: csrfHeader,
+        });
+        if (session.revision !== revision) return;
+        if (restored.ok) {
+          response = await fetch("/api/v1/auth/me", options);
+        } else if (restored.status !== 401 && restored.status !== 403) {
+          return;
+        }
+      }
+      if (session.revision !== revision) return;
+      if (response.status === 401) {
+        clearSession();
+      } else if (response.ok) {
+        const user = await response.json();
+        if (session.revision === revision && user.session_id !== session.user?.session_id)
+          setSessionUser(user);
+      }
+    } catch {
+      // A connection failure does not invalidate the browser's cookie.
+    } finally {
+      clearTimeout(timeout);
+      if (sessionCheck?.revision === revision) sessionCheck = undefined;
+    }
+  })();
+  sessionCheck = { revision, pending };
+  await pending;
+}
 
 const statusMessage: Record<number, string> = {
   400: "Проверьте заполненные поля.",
@@ -83,16 +131,24 @@ export async function request<T = Row>(
     if (
       response.status === 401 &&
       path !== "/auth/login" &&
-      session.revision === requestRevision
-    )
-      clearSession();
-    if (!response.ok)
-      throw new ApiError(
-        response.status,
-        path === "/auth/login" && response.status === 401
-          ? "Неверный логин или пароль."
-          : statusMessage[response.status] || "Сервис временно недоступен.",
-      );
+      path !== "/auth/return" &&
+      path !== "/auth/change-password" &&
+      path !== "/auth/change-login"
+    ) {
+      if (path === "/auth/me" && session.revision === requestRevision) {
+        clearSession();
+      } else {
+        await checkSessionAfterUnauthorized(requestRevision);
+      }
+    }
+    if (!response.ok) {
+      let message = statusMessage[response.status] || "Сервис временно недоступен.";
+      if (response.status === 401) {
+        if (path === "/auth/login") message = "Неверный логин или пароль.";
+        else if (session.user) message = "Не удалось выполнить запрос. Повторите действие.";
+      }
+      throw new ApiError(response.status, message);
+    }
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   } catch (error) {
@@ -176,6 +232,40 @@ export async function logout() {
   clearSession();
 }
 
+export async function changeAccountPassword(currentPassword: string, newPassword: string) {
+  try {
+    await request("/auth/change-password", {
+      method: "POST",
+      body: { current_password: currentPassword, new_password: newPassword },
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      await request("/auth/me");
+      throw new ApiError(401, "Текущий пароль указан неверно.");
+    }
+    throw error;
+  }
+  clearSession();
+}
+
+export async function changeAccountLogin(login: string, currentPassword: string) {
+  try {
+    await request("/auth/change-login", {
+      method: "POST",
+      body: { login, current_password: currentPassword },
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      await request("/auth/me");
+      throw new ApiError(401, "Текущий пароль указан неверно.");
+    }
+    if (error instanceof ApiError && error.status === 409)
+      throw new ApiError(409, "Не удалось изменить логин. Если он занят, укажите другой.");
+    throw error;
+  }
+  clearSession();
+}
+
 export function rows<T = Row>(data: T[] | List<T>): T[] {
   return Array.isArray(data) ? data : data.items || [];
 }
@@ -209,8 +299,7 @@ export async function downloadReport(params: Record<string, string>) {
       cache: "no-store",
     },
   );
-  if (response.status === 401 && session.revision === requestRevision)
-    clearSession();
+  if (response.status === 401) await checkSessionAfterUnauthorized(requestRevision);
   if (!response.ok)
     throw new ApiError(
       response.status,
@@ -280,8 +369,7 @@ export async function uploadFile(
       cache: "no-store",
       signal: controller.signal,
     });
-    if (response.status === 401 && session.revision === requestRevision)
-      clearSession();
+    if (response.status === 401) await checkSessionAfterUnauthorized(requestRevision);
     if (!response.ok)
       throw new ApiError(
         response.status,
@@ -324,8 +412,7 @@ async function protectedResponse(
     credentials: "same-origin",
     cache: "no-store",
   });
-  if (response.status === 401 && session.revision === requestRevision)
-    clearSession();
+  if (response.status === 401) await checkSessionAfterUnauthorized(requestRevision);
   if (!response.ok) throw new Error("Не удалось открыть файл.");
   return response;
 }

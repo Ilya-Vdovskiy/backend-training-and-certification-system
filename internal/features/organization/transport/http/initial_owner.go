@@ -104,7 +104,7 @@ func (h *Handler) initialOwner(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO lmsapp.auth_details(user_id,login,password_hash) VALUES($1,$2,$3)`, userID, in.Login, string(hash))
+	_, err = tx.Exec(ctx, `INSERT INTO lmsapp.auth_details(user_id,login,password_hash,must_change_password) VALUES($1,$2,$3,true)`, userID, in.Login, string(hash))
 	if err != nil {
 		if conflict(err) {
 			fail(w, http.StatusConflict)

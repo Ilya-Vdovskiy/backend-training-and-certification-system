@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
-  title: Training content versions and standard acknowledgments
+  title: Historical training content versions and standard acknowledgments
   version: 1.0.0
-  description: Additive API contract. Existing CRUD fields remain unchanged. See content-versions.md for complete examples and scope rules.
+  description: Historical contract before migration 000019. Active contracts are in openapi.yaml and employee-openapi.yaml.
 servers:
   - url: /api/v1
 security:

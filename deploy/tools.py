@@ -26,6 +26,12 @@ class OperationError(Exception):
     pass
 
 
+SNAPSHOT_DIRECTORY = "snapshot"
+CORE_COUNT_TABLES = ("organizations", "users", "courses", "layouts", "media_assets", "exam_attempts")
+RECOVERY_COUNT_TABLES = CORE_COUNT_TABLES + ("course_assignments", "user_course_progress", "user_sessions",
+                                            "collection_versions", "standard_acknowledgments")
+
+
 def secret(name):
     direct, filename = os.environ.get(name), os.environ.get(name + "_FILE")
     if bool(direct) == bool(filename):
@@ -89,14 +95,24 @@ def literal(value):
 
 
 def ensure_roles():
-    admin, db = identifier(os.environ.get("POSTGRES_ADMIN_USER", "lms_admin")), database()
-    script = "REVOKE CREATE ON SCHEMA public FROM PUBLIC;\n"
+    script = ""
     for name, key in (("lms_runtime", "POSTGRES_RUNTIME_PASSWORD"), ("lms_backup", "POSTGRES_BACKUP_PASSWORD")):
         script += (f"DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='{name}') "
                    f"THEN CREATE ROLE {name} LOGIN; END IF; END $$;\n"
-                   f"ALTER ROLE {name} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD {literal(secret(key))};\n"
-                   f"GRANT CONNECT ON DATABASE {db} TO {name};\n")
+                   f"ALTER ROLE {name} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD {literal(secret(key))};\n")
+    sql(script)
+    grant_access(database())
+
+
+def grant_access(db):
+    admin = identifier(os.environ.get("POSTGRES_ADMIN_USER", "lms_admin"))
+    script = "REVOKE CREATE ON SCHEMA public FROM PUBLIC;\n"
+    script += f"GRANT CONNECT ON DATABASE {identifier(db)} TO lms_runtime,lms_backup;\n"
     script += "GRANT USAGE ON SCHEMA public TO lms_backup; GRANT SELECT ON ALL TABLES IN SCHEMA public TO lms_backup;\n"
+    script += ("DO $$ BEGIN IF to_regclass('public.schema_migrations') IS NOT NULL THEN\n"
+               "GRANT USAGE ON SCHEMA public TO lms_runtime;\n"
+               "GRANT SELECT ON public.schema_migrations TO lms_runtime;\n"
+               "END IF; END $$;\n")
     script += ("DO $$ BEGIN IF EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='lmsapp') THEN\n"
                "GRANT USAGE ON SCHEMA lmsapp TO lms_runtime,lms_backup;\n"
                "REVOKE CREATE ON SCHEMA lmsapp FROM PUBLIC,lms_runtime,lms_backup;\n"
@@ -109,20 +125,25 @@ def ensure_roles():
                f"ALTER DEFAULT PRIVILEGES FOR ROLE {admin} IN SCHEMA lmsapp GRANT SELECT ON TABLES TO lms_backup;\n"
                f"ALTER DEFAULT PRIVILEGES FOR ROLE {admin} IN SCHEMA lmsapp GRANT SELECT ON SEQUENCES TO lms_backup;\n"
                "END IF; END $$;\n")
-    sql(script)
+    sql(script, db=db)
 
 
 def permissions():
-    directories = [("/var/lib/postgresql", 999, 999, 0o700), ("/media", 10001, 10001, 0o755),
+    directories = [("/var/lib/postgresql", 999, 999, 0o700), ("/media", 10001, 10001, 0o700),
+                   ("/exports", 10001, 10001, 0o700),
                    ("/status", 0, 0, 0o755), ("/staging", 0, 0, 0o700),
                    ("/repository", 0, 0, 0o700), ("/recovered-media", 0, 0, 0o700),
                    ("/data", 10001, 10001, 0o700), ("/config", 10001, 10001, 0o700),
                    ("/prometheus", 65534, 65534, 0o700), ("/alertmanager", 65534, 65534, 0o700)]
+    # Bind mounts can have the same device as the parent. Path.is_mount()
+    # misses such mounts and would leave the API with an unwritable volume.
+    mounts = {line.split()[4] for line in Path("/proc/self/mountinfo").read_text().splitlines()}
+    if any(name not in mounts for name, *_ in directories):
+        raise OperationError("a required production volume is not mounted")
     for name, uid, gid, mode in directories:
         path = Path(name)
-        if path.is_mount():
-            os.chown(path, uid, gid)
-            os.chmod(path, mode)
+        os.chown(path, uid, gid)
+        os.chmod(path, mode)
 
 
 def status_path():
@@ -210,9 +231,47 @@ def media_manifest(root):
     return files
 
 
-def row_counts(role="backup", db=None):
-    tables = ("organizations", "users", "courses", "layouts", "media_assets", "exam_attempts")
-    return {table: int(sql(f"SELECT count(*) FROM lmsapp.{table};", role, db)) for table in tables}
+def row_counts(role="backup", db=None, tables=RECOVERY_COUNT_TABLES):
+    # Older schemas can be captured before a migration. Count the tables the
+    # dump actually contains. Recoveries compare the same set from the manifest.
+    known = ", ".join(literal(table) for table in tables if table in RECOVERY_COUNT_TABLES)
+    if not known:
+        raise OperationError("no recognized tables in recovery manifest")
+    existing = sql(f"SELECT tablename FROM pg_tables WHERE schemaname='lmsapp' AND tablename IN ({known});",
+                   role, db).splitlines()
+    return {table: int(sql(f"SELECT count(*) FROM lmsapp.{table};", role, db)) for table in existing}
+
+
+def verify_media_links(root, db):
+    result = sql("SELECT COALESCE(json_agg(json_build_array(storage_key, size_bytes)), '[]'::json) "
+                 "FROM lmsapp.media_assets WHERE storage_key IS NOT NULL;", db=db)
+    for key, size in json.loads(result):
+        try:
+            asset_id = uuid.UUID(key)
+        except ValueError:
+            raise OperationError("restored database contains an invalid media storage key") from None
+        if not asset_id.int or str(asset_id) != key:
+            raise OperationError("restored database contains an invalid media storage key")
+        path = root / key
+        if not path.is_file() or path.is_symlink() or size is not None and path.stat().st_size != size:
+            raise OperationError("restored database references missing or incomplete media")
+
+
+def check_backup_space(stage, media):
+    bytes_needed = int(sql("SELECT pg_database_size(current_database());", "backup"))
+    for path in media.rglob("*"):
+        if path.is_symlink() or not path.is_file() and not path.is_dir():
+            raise OperationError("media contains a symbolic link or nonregular file")
+        if path.is_file():
+            bytes_needed += path.stat().st_size
+    repository = Path(os.environ.get("RESTIC_REPOSITORY", "/repository"))
+    # A local repository may share the same disk as staging. Allow room for
+    # an initial backup with no deduplication as well as the plaintext capture.
+    if repository.is_dir() and repository.stat().st_dev == stage.stat().st_dev:
+        bytes_needed *= 2
+    reserve = positive_env("BACKUP_FREE_RESERVE_BYTES", 1 << 30)
+    if shutil.disk_usage(stage).free < bytes_needed + reserve:
+        raise OperationError("staging filesystem cannot fit the capture and configured free space reserve")
 
 
 def restic(*args, cwd=None):
@@ -247,30 +306,32 @@ def repo_init():
 
 def backup():
     started = time.monotonic()
-    stage = Path("/staging/snapshot")
+    stage = Path("/staging") / SNAPSHOT_DIRECTORY
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(mode=0o700)
     try:
         # Resume before compression/upload/retention: the lease covers only the consistent local capture.
         with maintenance("backup"):
-            run(["pg_dump", "--format=custom", "--file=" + str(stage / "database.dump")], env=pg_env("backup"), timeout=600)
             source = Path(os.environ.get("MEDIA_STORAGE_PATH", "/media"))
-            for path in source.rglob("*"):
-                if path.is_symlink() or not path.is_file() and not path.is_dir():
-                    raise OperationError("media contains a symbolic link or nonregular file")
+            check_backup_space(stage, source)
+            captured = int(time.time())
+            run(["pg_dump", "--format=custom", "--file=" + str(stage / "database.dump")], env=pg_env("backup"), timeout=600)
             shutil.copytree(source, stage / "media", symlinks=False)
             counts = row_counts()
-        manifest = {"format": 1, "created_unix": int(time.time()), "database": database(),
+        manifest = {"format": 1, "created_unix": captured, "database": database(),
                     "database_sha256": digest(stage / "database.dump"),
                     "media": media_manifest(stage / "media"), "row_counts": counts}
         (stage / "manifest.json").write_text(json.dumps(manifest, sort_keys=True) + "\n")
-        restic("backup", "--json", "--host", os.environ.get("BACKUP_HOST", "lms-vps"), "--tag", "lms", "snapshot", cwd="/staging")
+        restic("backup", "--json", "--host", os.environ.get("BACKUP_HOST", "lms-vps"), "--tag", "lms",
+               "--time", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(captured)),
+               SNAPSHOT_DIRECTORY, cwd="/staging")
         restic("forget", "--host", os.environ.get("BACKUP_HOST", "lms-vps"), "--tag", "lms", "--group-by", "host,tags",
                "--keep-daily", str(positive_env("BACKUP_KEEP_DAILY", 7)),
                "--keep-weekly", str(positive_env("BACKUP_KEEP_WEEKLY", 4)),
                "--keep-monthly", str(positive_env("BACKUP_KEEP_MONTHLY", 6)), "--prune")
-        write_status(last_success_unix=int(time.time()), duration_seconds=round(time.monotonic() - started, 3), last_error="")
+        write_status(last_success_unix=int(time.time()), last_capture_unix=captured,
+                     duration_seconds=round(time.monotonic() - started, 3), last_error="")
         return {"backup": "complete", "media_files": len(manifest["media"])}
     except BaseException:
         write_status(last_error="backup_failed", duration_seconds=round(time.monotonic() - started, 3))
@@ -283,13 +344,18 @@ def positive_env(key, default):
     try:
         value = int(os.environ.get(key, default))
     except ValueError:
-        raise OperationError("invalid retention setting") from None
+        raise OperationError("invalid positive integer configuration: " + key) from None
     if value < 1:
-        raise OperationError("retention must preserve at least one snapshot")
+        raise OperationError("configuration must be a positive integer: " + key)
     return value
 
 
 def verify_manifest(root):
+    for name in ("manifest.json", "database.dump", "media"):
+        if (root / name).is_symlink():
+            raise OperationError("snapshot payload contains a symbolic link")
+    if not (root / "media").is_dir():
+        raise OperationError("snapshot media directory is missing")
     try:
         manifest = json.loads((root / "manifest.json").read_text())
     except (OSError, ValueError):
@@ -308,6 +374,17 @@ def verify_manifest(root):
     return manifest
 
 
+def snapshot_payload(root):
+    # Restic records an absolute source path in snapshot metadata, but the
+    # saved tree has a relative root. Accept both known layouts and the
+    # contents-only layout of manually exported snapshots.
+    candidates = (root, root / SNAPSHOT_DIRECTORY, root / "staging" / SNAPSHOT_DIRECTORY)
+    matches = [path for path in candidates if not path.is_symlink() and (path / "manifest.json").is_file()]
+    if len(matches) != 1 or (root / "staging").is_symlink():
+        raise OperationError("snapshot payload layout is missing or ambiguous")
+    return matches[0]
+
+
 def snapshot_id(requested):
     if requested != "latest" and not re.fullmatch(r"[a-f0-9]{8,64}", requested):
         raise OperationError("invalid snapshot identifier")
@@ -319,41 +396,59 @@ def snapshot_id(requested):
 
 
 def recover(requested="latest", target=None, confirmation=None):
+    started = time.monotonic()
     drill = target is None
     db = "lms_restore_" + uuid.uuid4().hex if drill else identifier(target)
     if not drill and (not db.startswith("lms_recovered_") or db == database() or confirmation != "restore:" + db):
         raise OperationError("full recovery requires a new lms_recovered_* database and explicit restore:<database> confirmation")
     root = Path("/staging/restore-" + uuid.uuid4().hex)
     created = False
+    copied = False
+    complete = False
     media_target = Path("/recovered-media") / db
     try:
         if sql("SELECT count(*) FROM pg_database WHERE datname=" + literal(db) + ";", db="postgres") != "0":
             raise OperationError("recovery target database already exists")
         if not drill and media_target.exists():
             raise OperationError("recovery target media directory already exists")
-        restic("restore", snapshot_id(requested) + ":/staging/snapshot", "--target", str(root))
-        manifest = verify_manifest(root)
+        restic("restore", snapshot_id(requested), "--target", str(root))
+        payload = snapshot_payload(root)
+        manifest = verify_manifest(payload)
+        counts = manifest.get("row_counts")
+        if not isinstance(counts, dict) or not set(CORE_COUNT_TABLES).issubset(counts):
+            raise OperationError("restored row count manifest is incomplete")
         sql(f"CREATE DATABASE {db};", db="postgres")
         created = True
-        run(["pg_restore", "--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges", "--dbname", db, str(root / "database.dump")], env=pg_env("admin", db), timeout=900)
-        if row_counts("admin", db) != manifest.get("row_counts"):
+        run(["pg_restore", "--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges",
+             "--dbname", db, str(payload / "database.dump")], env=pg_env("admin", db), timeout=900)
+        if row_counts("admin", db, counts) != counts:
             raise OperationError("restored database row counts do not match manifest")
+        verify_media_links(payload / "media", db)
+        elapsed = round(time.monotonic() - started, 3)
         if drill:
-            write_status(last_restore_test_unix=int(time.time()), last_restore_error="")
-            return {"restore_drill": "complete", "media_files": len(manifest["media"])}
-        shutil.copytree(root / "media", media_target)
+            write_status(last_restore_test_unix=int(time.time()), last_restore_error="", restore_duration_seconds=elapsed)
+            return {"restore_drill": "complete", "media_files": len(manifest["media"]), "duration_seconds": elapsed}
+        grant_access(db)
+        media_target.mkdir(mode=0o700)
+        copied = True
+        shutil.copytree(payload / "media", media_target, dirs_exist_ok=True)
         for path in [media_target, *media_target.rglob("*")]:
             os.chown(path, 10001, 10001)
+        complete = True
         return {"restore": "prepared", "database": db, "media_directory": str(media_target), "promotion": "manual review required"}
     except BaseException:
         if drill:
             write_status(last_restore_error="restore_drill_failed")
         raise
     finally:
-        if drill and created:
-            # Only the exact randomly generated scratch name is ever dropped.
-            sql(f"DROP DATABASE {db} WITH (FORCE);", db="postgres")
-        shutil.rmtree(root, ignore_errors=True)
+        try:
+            if created and (drill or not complete):
+                # Only a database created by this request can be removed.
+                sql(f"DROP DATABASE {db} WITH (FORCE);", db="postgres")
+        finally:
+            if copied and not complete:
+                shutil.rmtree(media_target, ignore_errors=True)
+            shutil.rmtree(root, ignore_errors=True)
 
 
 def migrate():
@@ -381,9 +476,14 @@ def verify_roles():
         raise OperationError("runtime role has forbidden schema creation privilege")
     if sql("SELECT has_database_privilege(current_user,current_database(),'CREATE');", "runtime") != "f":
         raise OperationError("runtime role has forbidden database creation privilege")
-    if sql("SELECT has_table_privilege(current_user,'lmsapp.users','SELECT,INSERT,UPDATE,DELETE');", "runtime") != "t":
+    if sql("SELECT bool_and(has_table_privilege(current_user,'lmsapp.users', privilege)) "
+           "FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS role_grants(privilege);", "runtime") != "t":
         raise OperationError("runtime DML grants are missing")
-    if sql("SELECT has_table_privilege(current_user,'lmsapp.users','INSERT');", "backup") != "f":
+    if sql("SELECT has_table_privilege(current_user,'public.schema_migrations','SELECT') "
+           "AND NOT has_table_privilege(current_user,'public.schema_migrations','INSERT,UPDATE,DELETE,TRUNCATE');",
+           "runtime") != "t":
+        raise OperationError("runtime migration metadata access is not read-only")
+    if sql("SELECT has_table_privilege(current_user,'lmsapp.users','INSERT,UPDATE,DELETE,TRUNCATE');", "backup") != "f":
         raise OperationError("backup role has forbidden write privilege")
     return {"roles": "verified"}
 
@@ -395,10 +495,10 @@ def main(argv=None):
     parser.add_argument("--database")
     parser.add_argument("--confirm")
     args = parser.parse_args(argv)
-    if args.command == "permissions":
-        permissions()
-        return 0
     try:
+        if args.command == "permissions":
+            permissions()
+            return 0
         with operation_lock():
             if args.command == "status":
                 result = json.loads(status_path().read_text()) if status_path().exists() else {}

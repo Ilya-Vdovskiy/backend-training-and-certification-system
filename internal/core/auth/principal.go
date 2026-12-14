@@ -2,9 +2,12 @@ package auth
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 )
+
+var ErrStorageUnavailable = errors.New("authentication storage unavailable")
 
 type Principal struct {
 	SessionID          uuid.UUID

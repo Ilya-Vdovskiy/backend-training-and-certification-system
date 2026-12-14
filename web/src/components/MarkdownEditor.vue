@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { nextTick, ref } from "vue";
-import MarkdownView, { safeMarkdownHref } from "./MarkdownView.vue";
+import { h, nextTick, ref, render, watch } from "vue";
+import MarkdownView from "./MarkdownView.vue";
+import { saveRichText, safeMarkdownHref } from "../richText";
 import "../editor.css";
+
 const props = withDefaults(
   defineProps<{
     modelValue: string;
@@ -24,61 +26,110 @@ const props = withDefaults(
   },
 );
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
-const input = ref<HTMLTextAreaElement | null>(null),
-  showPreview = ref(false),
-  linkOpen = ref(false),
-  linkTarget = ref("https://"),
-  linkError = ref("");
-let selectedStart = 0,
-  selectedEnd = 0;
+const edit = ref<HTMLElement | null>(null);
+const linkInput = ref<HTMLInputElement | null>(null);
+const validation = ref<HTMLInputElement | null>(null);
+const invalid = ref(false);
+const linkOpen = ref(false);
+const linkTarget = ref("");
+const linkError = ref("");
+const formatting = ref({ bold: false, italic: false, heading: false });
+let selection: Range | undefined;
+let localValue: string | undefined;
+let localElement: HTMLElement | null = null;
+
+watch(
+  [edit, () => props.modelValue],
+  ([element, value]) => {
+    if (!element || (element === localElement && value === localValue)) return;
+    const container = document.createElement("div");
+    render(h(MarkdownView, { source: value }), container);
+    const nodes = [...(container.firstElementChild?.childNodes || [])];
+    element.replaceChildren(...nodes.map((node) => node.cloneNode(true)));
+    render(null, container);
+    selection = undefined;
+    localValue = undefined;
+    localElement = null;
+  },
+  { flush: "post", immediate: true },
+);
+
 function remember() {
-  if (input.value) {
-    selectedStart = input.value.selectionStart;
-    selectedEnd = input.value.selectionEnd;
+  const current = window.getSelection();
+  if (!edit.value?.contains(current?.anchorNode || null) || !current?.rangeCount)
+    return;
+  const range = current.getRangeAt(0);
+  if (!edit.value.contains(range.commonAncestorContainer)) return;
+  selection = range.cloneRange();
+  formatting.value = {
+    bold: document.queryCommandState("bold"),
+    italic: document.queryCommandState("italic"),
+    heading: /^h[3-6]$/i.test(String(document.queryCommandValue("formatBlock"))),
+  };
+}
+function focusEditor() {
+  const element = edit.value;
+  if (!element || element.closest("fieldset:disabled")) return false;
+  const saved = selection;
+  element.focus();
+  if (saved && element.contains(saved.commonAncestorContainer)) {
+    const current = window.getSelection();
+    current?.removeAllRanges();
+    current?.addRange(saved);
   }
+  return true;
 }
-async function replaceSelection(
-  before: string,
-  after = "",
-  fallback = "текст",
-) {
-  const value = props.modelValue || "",
-    start = selectedStart,
-    end = selectedEnd,
-    selected = value.slice(start, end) || fallback;
-  emit(
-    "update:modelValue",
-    value.slice(0, start) + before + selected + after + value.slice(end),
-  );
-  await nextTick();
-  input.value?.focus();
-  input.value?.setSelectionRange(
-    start + before.length,
-    start + before.length + selected.length,
-  );
+function update() {
+  if (!edit.value) return;
+  localElement = edit.value;
+  localValue = saveRichText(localElement);
+  invalid.value = false;
+  validation.value?.setCustomValidity("");
+  emit("update:modelValue", localValue);
   remember();
 }
-async function prefixLines(prefix: string) {
-  const value = props.modelValue || "",
-    start = value.lastIndexOf("\n", Math.max(0, selectedStart - 1)) + 1,
-    end = value.indexOf("\n", selectedEnd),
-    last = end === -1 ? value.length : end;
-  const text = value.slice(start, last) || "текст",
-    replacement = text
-      .split("\n")
-      .map(
-        (line, index) =>
-          `${prefix === "number" ? `${index + 1}. ` : prefix}${line}`,
-      )
-      .join("\n");
-  emit(
-    "update:modelValue",
-    value.slice(0, start) + replacement + value.slice(last),
-  );
+function format(command: "bold" | "italic" | "heading") {
+  if (!focusEditor()) return;
+  if (command === "heading")
+    document.execCommand("formatBlock", false, formatting.value.heading ? "p" : "h3");
+  else document.execCommand(command);
+  update();
+}
+async function openLink() {
+  if (linkOpen.value) {
+    closeLink();
+    return;
+  }
+  const node = selection?.startContainer;
+  const link = (node instanceof Element ? node : node?.parentElement)?.closest("a");
+  if (link && edit.value?.contains(link)) {
+    selection?.selectNodeContents(link);
+    linkTarget.value = link.getAttribute("href") || "";
+  } else linkTarget.value = "";
+  linkError.value = "";
+  linkOpen.value = true;
   await nextTick();
-  input.value?.focus();
-  input.value?.setSelectionRange(start, start + replacement.length);
-  remember();
+  linkInput.value?.focus();
+}
+function closeLink() {
+  linkOpen.value = false;
+  focusEditor();
+}
+function applyLink() {
+  const href = safeMarkdownHref(linkTarget.value);
+  if (!href) {
+    linkError.value = "Укажите адрес http://, https://, mailto: или tel:.";
+    return;
+  }
+  if (!focusEditor()) return;
+  if (window.getSelection()?.isCollapsed) {
+    const link = document.createElement("a");
+    link.setAttribute("href", href);
+    link.textContent = linkTarget.value.trim();
+    document.execCommand("insertHTML", false, link.outerHTML);
+  } else document.execCommand("createLink", false, href);
+  linkOpen.value = false;
+  update();
 }
 function shortcuts(event: KeyboardEvent) {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
@@ -86,148 +137,96 @@ function shortcuts(event: KeyboardEvent) {
   if (!["b", "i", "k"].includes(key)) return;
   event.preventDefault();
   remember();
-  if (key === "k") openLink();
-  else replaceSelection(key === "b" ? "**" : "*", key === "b" ? "**" : "*");
+  if (key === "k") void openLink();
+  else format(key === "b" ? "bold" : "italic");
 }
-function openLink() {
-  linkError.value = "";
-  linkTarget.value = "https://";
-  linkOpen.value = !linkOpen.value;
+function remainingCharacters() {
+  if (props.maxlength == null) return Infinity;
+  return props.maxlength - (edit.value?.textContent?.length || 0) +
+    (window.getSelection()?.toString().length || 0);
 }
-async function applyLink() {
-  if (!safeMarkdownHref(linkTarget.value)) {
-    linkError.value = "Укажите ссылку https://, http://, mailto: или tel:.";
-    return;
-  }
-  await replaceSelection(
-    "[",
-    `](${linkTarget.value.trim()})`,
-    "Название ссылки",
-  );
-  linkOpen.value = false;
+function beforeInput(event: InputEvent) {
+  if (edit.value?.closest("fieldset:disabled") || (event.data?.length || 0) > remainingCharacters())
+    event.preventDefault();
+}
+function paste(event: ClipboardEvent) {
+  if (edit.value?.closest("fieldset:disabled")) return;
+  const text = event.clipboardData?.getData("text/plain") || "";
+  document.execCommand("insertText", false, text.slice(0, Math.max(0, remainingCharacters())));
 }
 </script>
+
 <template>
   <div class="markdown-editor" :class="{ 'markdown-editor-compact': compact }">
-    <label v-if="label" :for="id"
-      >{{ label }}<span v-if="required" class="required-mark"> *</span></label
-    >
-    <template v-if="!readonly"
-      ><div
-        class="markdown-toolbar"
-        role="group"
-        :aria-label="`Форматирование: ${label || 'текст'}`"
-      >
-        <button
-          type="button"
-          title="Жирный текст"
-          @mousedown.prevent
-          @click="replaceSelection('**', '**')"
-        >
-          <strong>Жирный</strong></button
-        ><button
-          type="button"
-          title="Курсив"
-          @mousedown.prevent
-          @click="replaceSelection('*', '*')"
-        >
-          <em>Курсив</em></button
-        ><button
-          type="button"
-          title="Заголовок"
-          @mousedown.prevent
-          @click="prefixLines('## ')"
-        >
-          Заголовок</button
-        ><button
-          type="button"
-          title="Список"
-          @mousedown.prevent
-          @click="prefixLines('- ')"
-        >
-          Список</button
-        ><button
-          type="button"
-          title="Нумерованный список"
-          @mousedown.prevent
-          @click="prefixLines('number')"
-        >
-          1. Список</button
-        ><button
-          type="button"
-          title="Цитата"
-          @mousedown.prevent
-          @click="prefixLines('> ')"
-        >
-          Цитата</button
-        ><button
-          type="button"
-          title="Добавить ссылку"
-          @mousedown.prevent
-          @click="openLink"
-        >
-          Ссылка</button
-        ><button
-          type="button"
-          title="Фрагмент кода"
-          @mousedown.prevent
-          @click="replaceSelection('`', '`')"
-        >
-          Код</button
-        ><button
-          type="button"
-          :aria-pressed="showPreview"
-          @click="showPreview = !showPreview"
-        >
-          {{ showPreview ? "Скрыть просмотр" : "Просмотр текста" }}
+    <label v-if="label" :id="`${id}-label`" :for="id" @click="edit?.focus()">
+      {{ label }}<span v-if="required" class="required-mark"> *</span>
+    </label>
+    <template v-if="!readonly">
+      <div class="markdown-toolbar" role="group" :aria-label="`Форматирование: ${label || 'текст'}`">
+        <button type="button" :aria-pressed="formatting.bold" @mousedown.prevent="remember" @click="format('bold')">
+          <strong>Жирный</strong>
+        </button>
+        <button type="button" :aria-pressed="formatting.italic" @mousedown.prevent="remember" @click="format('italic')">
+          <em>Курсив</em>
+        </button>
+        <button type="button" :aria-pressed="formatting.heading" @mousedown.prevent="remember" @click="format('heading')">
+          Заголовок
+        </button>
+        <button type="button" :aria-expanded="linkOpen" @mousedown.prevent="remember" @click="openLink">
+          Ссылка
         </button>
       </div>
       <div v-if="linkOpen" class="markdown-link-row">
-        <label :for="`${id}-link`">Адрес ссылки</label
-        ><input
+        <label :for="`${id}-link`">Адрес ссылки</label>
+        <input
           :id="`${id}-link`"
+          ref="linkInput"
           v-model="linkTarget"
           class="input"
           type="text"
           inputmode="url"
+          placeholder="https://"
           @keydown.enter.prevent="applyLink"
-          @keydown.escape.prevent="linkOpen = false"
-        /><button class="button small" type="button" @click="applyLink">
-          Вставить</button
-        ><button class="text-button" type="button" @click="linkOpen = false">
-          Отмена</button
-        ><span v-if="linkError" class="field-error" role="alert">{{
-          linkError
-        }}</span>
+          @keydown.escape.stop.prevent="closeLink"
+        />
+        <button class="button small" type="button" @click="applyLink">Вставить</button>
+        <button class="text-button" type="button" @click="closeLink">Отмена</button>
+        <span v-if="linkError" class="field-error" role="alert">{{ linkError }}</span>
       </div>
-      <textarea
+      <div
         :id="id"
-        ref="input"
-        :value="modelValue"
-        :rows="rows"
-        :required="required"
-        :maxlength="maxlength"
-        :placeholder="placeholder"
-        :aria-label="label || undefined"
-        :aria-describedby="showPreview ? `${id}-preview` : undefined"
-        @input="
-          emit(
-            'update:modelValue',
-            ($event.target as HTMLTextAreaElement).value,
-          )
-        "
+        ref="edit"
+        class="input markdown-input markdown-view"
+        :style="{ '--editor-rows': rows }"
+        contenteditable="true"
+        tabindex="0"
+        role="textbox"
+        aria-multiline="true"
+        :aria-required="required"
+        :aria-invalid="invalid || undefined"
+        :aria-describedby="invalid ? `${id}-error` : undefined"
+        :aria-labelledby="label ? `${id}-label` : undefined"
+        :aria-label="label ? undefined : placeholder"
+        :data-placeholder="placeholder"
+        :data-empty="!modelValue.trim()"
+        @beforeinput="beforeInput"
+        @input="update"
         @keydown="shortcuts"
-        @select="remember"
         @keyup="remember"
-        @click="remember"
+        @mouseup="remember"
         @focus="remember"
-      ></textarea>
+        @blur="remember"
+        @paste.prevent="paste"
+        @drop.prevent
+        @click="($event.target as HTMLElement).closest('a') && $event.preventDefault()"
+      ></div>
+      <input
+        v-if="required" ref="validation" class="validation-anchor" :value="modelValue"
+        required tabindex="-1" aria-hidden="true" @invalid="invalid = true"
+      />
+      <span v-if="invalid" :id="`${id}-error`" class="field-error" role="alert">Заполните обязательное поле.</span>
     </template>
-    <div
-      v-if="showPreview || readonly"
-      :id="`${id}-preview`"
-      class="markdown-inline-preview"
-    >
+    <div v-else class="markdown-inline-preview">
       <MarkdownView v-if="modelValue.trim()" :source="modelValue" />
       <p v-else class="muted">Текст пока не добавлен.</p>
     </div>

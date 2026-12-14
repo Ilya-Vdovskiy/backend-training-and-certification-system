@@ -11,6 +11,7 @@ import {
 } from "../api";
 import { validateForm } from "../forms";
 import { usePreferences } from "../preferences";
+import { vModalFocus } from "../modalFocus";
 const router = useRouter(),
   items = ref<Row[]>([]),
   loading = ref(true),
@@ -66,8 +67,15 @@ function appoint(item: Row) {
   formError.value = "";
   open.value = true;
 }
+function closeCreate() {
+  if (saving.value) return;
+  if (JSON.stringify(form) !== JSON.stringify(defaults()) &&
+      !confirm("Закрыть форму и потерять изменения?")) return;
+  Object.assign(form, defaults());
+  open.value = false;
+}
 async function save() {
-  if (!validateForm("#platform-create")) return;
+  if (saving.value || !validateForm("#platform-create")) return;
   saving.value = true;
   formError.value = "";
   try {
@@ -265,8 +273,9 @@ onMounted(load);
       Далее
     </button>
   </div>
-  <div v-if="open" class="side-panel" @click.self="open = false">
+  <div v-if="open" class="side-panel" @click.self="closeCreate">
     <section
+      v-modal-focus="closeCreate"
       class="side-panel-content wide-panel"
       role="dialog"
       aria-modal="true"
@@ -289,7 +298,7 @@ onMounted(load);
           class="icon-button"
           type="button"
           aria-label="Закрыть"
-          @click="open = false"
+          @click="closeCreate"
         >
           ×
         </button>
@@ -436,7 +445,7 @@ onMounted(load);
                   ? "Назначить руководителя"
                   : "Создать организацию и руководителя"
             }}</button
-          ><button class="button" type="button" @click="open = false">
+          ><button class="button" type="button" @click="closeCreate">
             Отмена
           </button>
         </div>

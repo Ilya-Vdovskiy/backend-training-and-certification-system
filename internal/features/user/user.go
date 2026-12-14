@@ -65,7 +65,7 @@ type User struct {
 	SubdivisionIDs []uuid.UUID `json:"subdivision_ids"`
 }
 
-const columns = `id, organization_id, subdivision_id, last_name, first_name, middle_name, role::text, status::text, position, email, hired_at, avatar_url, last_login, archived_at, created_at, updated_at, phone_number, telegram, whatsapp, vk`
+const columns = `id, organization_id, subdivision_id, last_name, first_name, middle_name, role::text, status::text, position, COALESCE(email,''), hired_at, avatar_url, last_login, archived_at, created_at, updated_at, phone_number, telegram, whatsapp, vk`
 
 func scan(s interface{ Scan(...any) error }) (User, error) {
 	var u User
@@ -100,6 +100,9 @@ func validLength(s string, min, max int) bool {
 func validEmail(s string) bool {
 	a, err := mail.ParseAddress(s)
 	return err == nil && a.Address == s && len(s) <= 100 && emailPattern.MatchString(s)
+}
+func validUserEmail(email, role string) bool {
+	return email == "" && role == "employee" || validEmail(email)
 }
 func validRole(actor core_auth.Principal, role string) bool {
 	if actor.Role == "owner" {
@@ -164,7 +167,7 @@ func (v createRequest) valid(p core_auth.Principal) bool {
 	if !validContact(v.Telegram) || !validContact(v.Whatsapp) || !validContact(v.VK) || !resourcescope.ValidIDs(v.SubdivisionIDs) || v.Role != "admin" && len(v.SubdivisionIDs) > 0 {
 		return false
 	}
-	if v.SubdivisionID == uuid.Nil || !validLength(v.LastName, 1, 50) || !validLength(v.FirstName, 1, 50) || !validLength(v.Position, 1, 50) || !validEmail(v.Email) || !loginPattern.MatchString(v.Login) || !validRole(p, v.Role) || !validStatus(v.Status) || len(v.Password) < 12 || len(v.Password) > 72 {
+	if v.SubdivisionID == uuid.Nil || !validLength(v.LastName, 1, 50) || !validLength(v.FirstName, 1, 50) || !validLength(v.Position, 1, 50) || !validUserEmail(v.Email, v.Role) || !loginPattern.MatchString(v.Login) || !validRole(p, v.Role) || !validStatus(v.Status) || len(v.Password) < 12 || len(v.Password) > 72 {
 		return false
 	}
 	if v.MiddleName != nil && !validLength(*v.MiddleName, 1, 50) {
@@ -237,7 +240,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		date, _ := parseHiredAt(*v.HiredAt)
 		hiredAt = &date
 	}
-	u, err := scan(tx.QueryRow(ctx, `INSERT INTO lmsapp.users(organization_id,subdivision_id,last_name,first_name,middle_name,role,status,position,email,phone_number,hired_at,avatar_url,telegram,whatsapp,vk) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING `+columns, p.OrganizationID, v.SubdivisionID, strings.TrimSpace(v.LastName), strings.TrimSpace(v.FirstName), v.MiddleName, v.Role, v.Status, strings.TrimSpace(v.Position), strings.ToLower(v.Email), v.PhoneNumber, hiredAt, v.AvatarURL, v.Telegram, v.Whatsapp, v.VK))
+	u, err := scan(tx.QueryRow(ctx, `INSERT INTO lmsapp.users(organization_id,subdivision_id,last_name,first_name,middle_name,role,status,position,email,phone_number,hired_at,avatar_url,telegram,whatsapp,vk) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),$10,$11,$12,$13,$14,$15) RETURNING `+columns, p.OrganizationID, v.SubdivisionID, strings.TrimSpace(v.LastName), strings.TrimSpace(v.FirstName), v.MiddleName, v.Role, v.Status, strings.TrimSpace(v.Position), strings.ToLower(v.Email), v.PhoneNumber, hiredAt, v.AvatarURL, v.Telegram, v.Whatsapp, v.VK))
 	if err == nil {
 		_, err = tx.Exec(ctx, `INSERT INTO lmsapp.auth_details(user_id,login,password_hash,must_change_password) VALUES($1,$2,$3,true)`, u.ID, strings.ToLower(v.Login), string(hash))
 	}
@@ -383,7 +386,7 @@ type patchRequest struct {
 	Role           *string                          `json:"role"`
 	Status         *string                          `json:"status"`
 	Position       *string                          `json:"position"`
-	Email          *string                          `json:"email"`
+	Email          core_http_types.Nullable[string] `json:"email"`
 	HiredAt        core_http_types.Nullable[string] `json:"hired_at"`
 	PhoneNumber    core_http_types.Nullable[string] `json:"phone_number"`
 	AvatarURL      core_http_types.Nullable[string] `json:"avatar_url"`
@@ -400,7 +403,7 @@ func (v patchRequest) valid(p core_auth.Principal) bool {
 	if v.SubdivisionIDs != nil && (p.Role != "owner" || !resourcescope.ValidIDs(*v.SubdivisionIDs)) {
 		return false
 	}
-	if v.SubdivisionID == nil && v.LastName == nil && v.FirstName == nil && !v.MiddleName.Set && v.Role == nil && v.Status == nil && v.Position == nil && v.Email == nil && !v.HiredAt.Set && !v.PhoneNumber.Set && !v.AvatarURL.Set && !v.Telegram.Set && !v.Whatsapp.Set && !v.VK.Set && v.SubdivisionIDs == nil {
+	if v.SubdivisionID == nil && v.LastName == nil && v.FirstName == nil && !v.MiddleName.Set && v.Role == nil && v.Status == nil && v.Position == nil && !v.Email.Set && !v.HiredAt.Set && !v.PhoneNumber.Set && !v.AvatarURL.Set && !v.Telegram.Set && !v.Whatsapp.Set && !v.VK.Set && v.SubdivisionIDs == nil {
 		return false
 	}
 	if v.SubdivisionID != nil && *v.SubdivisionID == uuid.Nil {
@@ -421,7 +424,7 @@ func (v patchRequest) valid(p core_auth.Principal) bool {
 	if v.Status != nil && !validStatus(*v.Status) {
 		return false
 	}
-	if v.Email != nil && !validEmail(*v.Email) {
+	if v.Email.Value != nil && *v.Email.Value != "" && !validEmail(*v.Email.Value) {
 		return false
 	}
 	if v.PhoneNumber.Set && v.PhoneNumber.Value != nil && !phonePattern.MatchString(*v.PhoneNumber.Value) {
@@ -503,6 +506,17 @@ func (h *Handler) Patch(w http.ResponseWriter, r *http.Request) {
 	if v.Role != nil {
 		role = *v.Role
 	}
+	email := current.Email
+	if v.Email.Set {
+		email = ""
+		if v.Email.Value != nil {
+			email = strings.ToLower(*v.Email.Value)
+		}
+	}
+	if !validUserEmail(email, role) {
+		adminapi.Error(w, 400, "administrators and owners require an email")
+		return
+	}
 	scopes := []uuid.UUID{}
 	if role == "admin" {
 		if v.SubdivisionIDs != nil {
@@ -562,7 +576,7 @@ func (h *Handler) Patch(w http.ResponseWriter, r *http.Request) {
 		date, _ := parseHiredAt(*v.HiredAt.Value)
 		hiredAt = &date
 	}
-	u, err := scan(tx.QueryRow(ctx, `UPDATE lmsapp.users SET subdivision_id=$3,last_name=COALESCE($4,last_name),first_name=COALESCE($5,first_name),role=$6,status=COALESCE($7::lmsapp.user_status,status),position=COALESCE($8,position),email=COALESCE($9,email),phone_number=CASE WHEN $10 THEN $11 ELSE phone_number END,middle_name=CASE WHEN $12 THEN $13 ELSE middle_name END,avatar_url=CASE WHEN $14 THEN $15 ELSE avatar_url END,hired_at=CASE WHEN $16 THEN $17 ELSE hired_at END,telegram=CASE WHEN $18 THEN $19 ELSE telegram END,whatsapp=CASE WHEN $20 THEN $21 ELSE whatsapp END,vk=CASE WHEN $22 THEN $23 ELSE vk END WHERE id=$1 AND organization_id=$2 RETURNING `+columns, id, p.OrganizationID, sub, v.LastName, v.FirstName, role, v.Status, v.Position, v.Email, v.PhoneNumber.Set, v.PhoneNumber.Value, v.MiddleName.Set, v.MiddleName.Value, v.AvatarURL.Set, v.AvatarURL.Value, v.HiredAt.Set, hiredAt, v.Telegram.Set, v.Telegram.Value, v.Whatsapp.Set, v.Whatsapp.Value, v.VK.Set, v.VK.Value))
+	u, err := scan(tx.QueryRow(ctx, `UPDATE lmsapp.users SET subdivision_id=$3,last_name=COALESCE($4,last_name),first_name=COALESCE($5,first_name),role=$6,status=COALESCE($7::lmsapp.user_status,status),position=COALESCE($8,position),email=NULLIF($9,''),phone_number=CASE WHEN $10 THEN $11 ELSE phone_number END,middle_name=CASE WHEN $12 THEN $13 ELSE middle_name END,avatar_url=CASE WHEN $14 THEN $15 ELSE avatar_url END,hired_at=CASE WHEN $16 THEN $17 ELSE hired_at END,telegram=CASE WHEN $18 THEN $19 ELSE telegram END,whatsapp=CASE WHEN $20 THEN $21 ELSE whatsapp END,vk=CASE WHEN $22 THEN $23 ELSE vk END WHERE id=$1 AND organization_id=$2 RETURNING `+columns, id, p.OrganizationID, sub, v.LastName, v.FirstName, role, v.Status, v.Position, email, v.PhoneNumber.Set, v.PhoneNumber.Value, v.MiddleName.Set, v.MiddleName.Value, v.AvatarURL.Set, v.AvatarURL.Value, v.HiredAt.Set, hiredAt, v.Telegram.Set, v.Telegram.Value, v.Whatsapp.Set, v.Whatsapp.Value, v.VK.Set, v.VK.Value))
 	if err == nil {
 		err = replaceScopes(ctx, tx, p.OrganizationID, id, scopes)
 	}

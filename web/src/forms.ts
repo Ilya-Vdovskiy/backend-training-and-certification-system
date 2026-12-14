@@ -29,13 +29,15 @@ export function validateForm(
   }
   const invalid = fields.find((field) => !field.checkValidity());
   if (invalid) {
-    if (invalid.classList.contains("validation-anchor"))
-      invalid.parentElement
-        ?.querySelector<HTMLElement>(
-          "button,input[type=file],input[type=checkbox]",
-        )
-        ?.focus();
-    else invalid.focus();
+    if (invalid.classList.contains("validation-anchor")) {
+      const field = invalid.parentElement;
+      const editor = field?.querySelector<HTMLElement>("[contenteditable]");
+      if (editor) {
+        editor.focus();
+        return false;
+      }
+      field?.querySelector<HTMLElement>("button,input[type=file],input[type=checkbox]")?.focus();
+    } else invalid.focus();
     invalid.reportValidity();
     return false;
   }

@@ -188,7 +188,8 @@ def main(argv=None):
             compose(path, ["--profile", "tools", "run", "--rm", "--no-deps", "bootstrap"])
         elif args.command == "monitoring":
             validate_live(config)
-            compose(path, ["--profile", "monitoring", "up", "-d", "--no-deps", "prometheus", "alertmanager"])
+            compose(path, ["--profile", "monitoring", "up", "-d", "--no-deps", "--wait",
+                           "--wait-timeout", "120", "prometheus", "alertmanager"])
         elif args.command == "rollback-plan":
             print("Image rollback keeps the current database and media. Review DB compatibility, then run rollback-image --release OLD_COMMIT --confirm compatible:OLD_COMMIT. Down migrations are not run. If incompatible, roll forward or restore into a new database and media directory for review.")
         elif args.command == "rollback-image":

@@ -4,6 +4,7 @@
  * No responses are mocked. Passwords, session cookies and answer bodies are not reported.
  */
 const assert = require("node:assert/strict");
+const { randomBytes } = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { chromium, expect } = require(
@@ -61,6 +62,147 @@ async function login(target, account) {
   await target.getByRole("button", { name: "Войти", exact: true }).click();
   await expect(target).not.toHaveURL(/\/login/);
 }
+async function checkAccountsAndSettings(owner, student) {
+  const suffix = Date.now().toString(36);
+  const source = `Учебный отдел ${suffix}`, destination = `Новый отдел ${suffix}`;
+  const studentName = `Сотрудник ${suffix}`;
+  const startLogin = `ui.${suffix}`, newLogin = `ui.updated.${suffix}`;
+  const [temporaryPassword, studentPassword, replacement] =
+    Array.from({ length: 3 }, () => randomBytes(18).toString("base64url"));
+
+  const cookie = (await owner.context().cookies()).find(({ name }) => name.endsWith("lms_session"));
+  const secondsLeft = cookie.expires - Date.now() / 1000;
+  assert.ok(cookie.httpOnly && secondsLeft > 29 * 86400 && secondsLeft <= 30 * 86400 + 1);
+  await visit("/people", owner);
+  await expect(owner.getByRole("button", { name: "Импорт из файла" })).toBeVisible();
+  await expect(owner.getByRole("link", { name: "Импорт и приглашения" })).toHaveCount(0);
+
+  await visit("/settings", owner);
+  const timezone = owner.getByLabel("Часовой пояс");
+  await expect(timezone).toBeVisible();
+  await expect(timezone.locator('option[value="Europe/Moscow"]')).toHaveText(/Москва/);
+  const originalTimezone = await timezone.inputValue();
+  const nextTimezone = originalTimezone === "Europe/Moscow" ? "Asia/Yekaterinburg" : "Europe/Moscow";
+  await timezone.selectOption(nextTimezone);
+  await owner.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await expect(owner.getByRole("status")).toContainText("Настройки сохранены");
+  await owner.reload();
+  await expect(timezone).toHaveValue(nextTimezone);
+  await expect(owner.getByRole("heading", { name: "Уведомления" })).toHaveCount(0);
+  await expect(owner.getByRole("heading", { name: "Активные сеансы" })).toBeVisible();
+  await expect(owner.getByText("Это устройство", { exact: true })).toBeVisible();
+  await expect(owner.getByRole("button", { name: "Изменить логин" })).toBeVisible();
+  await expect(owner.getByRole("button", { name: "Изменить пароль" })).toBeVisible();
+  await shot("organization-settings", owner);
+  const viewport = owner.viewportSize();
+  await owner.setViewportSize({ width: 390, height: 844 });
+  await shot("organization-settings-phone", owner);
+  await owner.setViewportSize(viewport);
+  await timezone.selectOption(originalTimezone);
+  await owner.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await expect(owner.getByRole("status")).toContainText("Настройки сохранены");
+
+  await visit("/subdivisions", owner);
+  for (const name of [source, destination]) {
+    await owner.getByRole("button", { name: "Добавить подразделение" }).click();
+    await owner.getByLabel("Название", { exact: true }).fill(name);
+    await owner.getByRole("dialog").getByRole("button", { name: "Сохранить" }).click();
+    await expect(owner.getByText(name, { exact: true })).toBeVisible();
+  }
+  await visit("/people", owner);
+  await owner.getByRole("button", { name: "Добавить сотрудника" }).click();
+  await expect(owner.getByLabel(/Эл. почта/)).not.toHaveAttribute("required", "");
+  await owner.getByLabel("Фамилия", { exact: true }).fill(studentName);
+  await owner.getByLabel("Имя", { exact: true }).fill("Иван");
+  await owner.getByLabel("Должность", { exact: true }).fill("Стажёр");
+  await owner.getByLabel("Основное подразделение").selectOption({ label: source });
+  await owner.getByLabel("Логин", { exact: true }).fill(startLogin);
+  await owner.getByLabel("Начальный пароль").fill(temporaryPassword);
+  await owner.getByRole("dialog").getByRole("button", { name: "Сохранить" }).click();
+  await expect(owner.getByRole("dialog")).toHaveCount(0);
+  await owner.getByRole("textbox", { name: "Поиск сотрудников" }).fill(studentName);
+  const studentRow = owner.getByRole("row").filter({ hasText: studentName });
+  await expect(studentRow).toContainText("Почта не указана");
+
+  await visit("/subdivisions", owner);
+  const sourceRow = owner.getByRole("row").filter({ hasText: source });
+  await sourceRow.evaluate((row) => row.scrollIntoView({ block: "center" }));
+  await sourceRow.getByRole("button", { name: `Действия: ${source}` }).click();
+  await owner.getByRole("button", { name: "В архив", exact: true }).click();
+  const archive = owner.getByRole("dialog", { name: "Архивирование подразделения" });
+  await archive.getByRole("button", { name: "В архив", exact: true }).click();
+  await expect(archive.getByRole("alert")).toContainText("Выберите, куда перенести");
+  await archive.getByLabel("Куда перенести сотрудников").selectOption({ label: destination });
+  await shot("occupied-subdivision-archive", owner);
+  await archive.getByRole("button", { name: "Перенести и архивировать" }).click();
+  await expect(archive).toHaveCount(0);
+  await expect(sourceRow).toHaveCount(0);
+  await owner.getByRole("button", { name: "Архив", exact: true }).click();
+  await expect(sourceRow).toBeVisible();
+  await visit("/people", owner);
+  await owner.getByRole("textbox", { name: "Поиск сотрудников" }).fill(studentName);
+  await expect(studentRow).toContainText(destination);
+
+  await login(student, { login: startLogin, password: temporaryPassword });
+  await expect(student).toHaveURL(/\/change-password/);
+  await student.getByLabel("Временный пароль").fill(temporaryPassword);
+  await student.getByLabel("Новый пароль", { exact: true }).fill(studentPassword);
+  await student.getByLabel("Повторите новый пароль").fill(studentPassword);
+  await student.getByRole("button", { name: "Сохранить пароль" }).click();
+  await expect(student).toHaveURL(/\/login/);
+  await login(student, { login: startLogin, password: studentPassword });
+  await visit("/settings", student);
+  await student.getByLabel("Новый логин").fill(newLogin);
+  await student.locator("#account-login-password").fill("incorrect-current-password");
+  await student.getByRole("button", { name: "Изменить логин" }).click();
+  await expect(student.getByRole("alert")).toContainText("Текущий пароль указан неверно");
+  await student.locator("#account-login-password").fill(studentPassword);
+  await student.getByRole("button", { name: "Изменить логин" }).click();
+  await expect(student.getByRole("status")).toContainText("Логин изменён");
+  await login(student, { login: newLogin, password: studentPassword });
+  await visit("/settings", student);
+  await student.locator("#account-password-current").fill(studentPassword);
+  await student.locator("#account-password-new").fill(replacement);
+  await student.getByRole("button", { name: "Изменить пароль" }).click();
+  await expect(student.getByRole("status")).toContainText("Пароль изменён");
+  await login(student, { login: newLogin, password: replacement });
+  await expect(student).toHaveURL(/\/learn$/);
+}
+
+async function checkProgramsAndAnalytics(owner, course) {
+  await visit("/programs", owner);
+  for (const removed of ["Должности", "Компетенции", "Практика", "Аналитика развития", "Сеансы и вход"]) {
+    await expect(owner.locator(".sidebar").getByRole("link", { name: removed, exact: true })).toHaveCount(0);
+  }
+  await owner.getByRole("button", { name: "Создать программу" }).click();
+  const editor = owner.getByRole("dialog", { name: "Новая программа" });
+  const title = `Проверка формы программы ${Date.now().toString(36)}`;
+  await editor.getByLabel("Название", { exact: true }).fill(title);
+  await editor.getByLabel("Должности", { exact: true }).fill("Кассир QA");
+  await editor.getByRole("button", { name: "Добавить", exact: true }).click();
+  await editor.getByLabel("Курс", { exact: true }).selectOption(course.id);
+  await editor.getByLabel("Название этапа").fill("Первый день");
+  await editor.getByLabel("Программа действует").uncheck();
+  await expect(editor.getByText("0 открывает этап в день отсчёта.")).toBeVisible();
+  await shot("program-editor", owner);
+  const viewport = owner.viewportSize();
+  await owner.setViewportSize({ width: 390, height: 844 });
+  await shot("program-editor-phone", owner);
+  await owner.setViewportSize(viewport);
+  await editor.getByRole("button", { name: "Сохранить программу" }).click();
+  const program = owner.getByRole("row").filter({ hasText: title });
+  await expect(program).toContainText("Выключена");
+  await program.getByRole("button", { name: "Изменить" }).click();
+  await expect(owner.getByRole("button", { name: "Удалить должность Кассир QA" })).toBeVisible();
+  await owner.getByRole("dialog").getByRole("button", { name: "Отмена", exact: true }).click();
+
+  await visit("/analytics", owner);
+  await owner.getByRole("button", { name: "Этапы и вопросы" }).click();
+  await expect(owner.getByRole("heading", { name: "Задержки в программах" })).toBeVisible();
+  await expect(owner.getByRole("heading", { name: "Вопросы с частыми ошибками" })).toBeVisible();
+  await shot("combined-analytics", owner);
+}
+
 async function shot(name, target = page) {
   await target.evaluate(() => window.scrollTo(0, 0));
   await target.screenshot({
@@ -208,11 +350,60 @@ async function answerExam(resource, { reload = false } = {}) {
   page = await context.newPage();
   monitor(page);
 
-  step("Reference uploaded image in disposable knowledge fixture");
   const fixtureContext = await browser.newContext({ serviceWorkers: "block" });
   const fixtureOwner = await fixtureContext.newPage();
   monitor(fixtureOwner);
   await login(fixtureOwner, state.accounts.alphaOwner);
+  if (process.env.QA_ACCOUNTS_ONLY === "1") {
+    step("Organization settings, employees, archive and credentials");
+    await checkAccountsAndSettings(fixtureOwner, page);
+    check("Persistent cookie, integrated account settings, optional email, subdivision transfer and changed credentials");
+    await checkProgramsAndAnalytics(fixtureOwner, r.all);
+    check("Removed menu entries, program form and combined analytics");
+    await visit("/learn/notifications");
+    await expect(page).toHaveURL(/\/learn$/);
+    await expect(page.getByRole("link", { name: "Уведомления", exact: true })).toHaveCount(0);
+    await visit("/learn/profile");
+    await expect(page.getByRole("link", { name: "Уведомления", exact: true })).toHaveCount(0);
+    check("Obsolete notification bookmark redirects to employee dashboard");
+    const operatorContext = await browser.newContext({ serviceWorkers: "block" });
+    const operator = await operatorContext.newPage();
+    monitor(operator);
+    await login(operator, state.platform);
+    const organizationRow = operator.getByRole("row").filter({ hasText: r.alpha.name });
+    await organizationRow.getByRole("button", { name: "Войти как руководитель" }).click();
+    await expect(operator).toHaveURL(new URL("/", base).href);
+    await operatorContext.clearCookies({ name: "lms_session" });
+    await operator.getByRole("link", { name: "Настройки", exact: true }).click();
+    await expect(operator).toHaveURL(/\/platform$/);
+    assert.equal((await get(operator, "/auth/me")).role, "super_admin");
+    await operatorContext.close();
+    check("Expired delegated cookie restores the platform session without a new login");
+    assert.deepEqual(report.browser_errors, []);
+    assert.deepEqual(report.server_errors, []);
+    return;
+  }
+  step("Assignment lifecycle and Excel download");
+  await visit("/assignments", fixtureOwner);
+  await fixtureOwner.getByRole("button", { name: "Назначить обучение", exact: true }).click();
+  const form = fixtureOwner.getByRole("dialog", { name: "Назначить обучение" });
+  await expect(form.locator("#assign-type option")).toHaveText(["Курс", "Тест"]);
+  await form.locator("#assign-course").selectOption(r.hidden.id);
+  await form.getByRole("button", { name: "Назначить", exact: true }).click();
+  const assignedRow = fixtureOwner.getByRole("row").filter({ hasText: r.hidden.title });
+  await assignedRow.getByRole("button", { name: "Отменить", exact: true }).click();
+  await assignedRow.getByRole("button", { name: "Удалить", exact: true }).click();
+  await expect(fixtureOwner.getByRole("status").filter({ hasText: "Назначение удалено" })).toBeVisible();
+  await expect(assignedRow).toHaveCount(0);
+  await visit("/reports", fixtureOwner);
+  const download = fixtureOwner.waitForEvent("download");
+  await fixtureOwner.getByRole("button", { name: "Скачать CSV", exact: true }).click();
+  const reportBytes = await fs.readFile(await (await download).path());
+  assert.deepEqual([...reportBytes.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+  assert.ok(reportBytes.toString("utf8").includes(r.all.title));
+  check("Assignment type, cancel then delete, and readable UTF-8 Excel download");
+
+  step("Reference uploaded image in disposable knowledge fixture");
   const materialPath = `/admin/collections/${r.globalKnowledge.id}/items/${r.material.id}`;
   const material = await get(fixtureOwner, materialPath);
   const attachments = material.content.attachments || [];
@@ -473,7 +664,7 @@ async function answerExam(resource, { reload = false } = {}) {
     "Free-text stays pending without score/key until required manual grade; reviewed result reaches employee",
   );
 
-  step("Results, knowledge, notifications and password validation");
+  step("Results, knowledge and password validation");
   await visit("/learn/results");
   await expect(
     page.locator(`a[href="/learn/results/${manual.id}"]`),
@@ -513,13 +704,8 @@ async function answerExam(resource, { reload = false } = {}) {
   assert.match(asset.contentType, /image\/png/);
   assert.ok(asset.size > 0);
   await visit("/learn/notifications");
-  await expect(page.locator(".learn-notice").first()).toBeVisible();
-  await page
-    .getByRole("button", { name: "Прочитать все", exact: true })
-    .click();
-  await expect(page.locator(".learn-unread-dot")).toHaveCount(0);
-  await page.reload();
-  await expect(page.locator(".learn-unread-dot")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/learn$/);
+  await expect(page.getByRole("link", { name: "Уведомления", exact: true })).toHaveCount(0);
   await visit("/learn/profile");
   await expect(page.locator(".learn-profile-head img")).toHaveCount(0);
   await page
@@ -537,7 +723,7 @@ async function answerExam(resource, { reload = false } = {}) {
   ).toBeVisible();
   await shot("profile-validation-desktop");
   check(
-    "History, persisted knowledge search, protected file, read notifications and password confirmation",
+    "History, persisted knowledge search, protected file, obsolete notification redirect and password confirmation",
   );
 
   step("Real server deadline, reload and automatic submission (one minute)");
@@ -592,23 +778,23 @@ async function answerExam(resource, { reload = false } = {}) {
     "Real one-minute timer survives reload and server grades only saved answers on expiry",
   );
 
-  step("Profile update requires reauthentication and keeps contacts");
+  step("Profile update keeps contacts and the current session");
   await visit("/learn/profile");
+  const currentSession = await get(page, "/auth/me");
   await page.locator("#learn-phone").fill("+79991112233");
   await page.locator("#learn-telegram").fill("@ui_verified_trainee");
   await page
     .getByRole("button", { name: "Сохранить контакты", exact: true })
     .click();
-  await expect(page).toHaveURL(/\/login\?.*reason=profile-updated/);
-  await page.locator("#login").fill(state.accounts.trainee.login);
-  await page.locator("#password").fill(state.accounts.trainee.password);
-  await page.getByRole("button", { name: "Войти", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Контакты сохранены" })).toBeVisible();
+  await page.reload();
   await expect(page).toHaveURL(/\/learn\/profile$/);
   await expect(page.locator("#learn-phone")).toHaveValue("+79991112233");
   await expect(page.locator("#learn-telegram")).toHaveValue(
     "@ui_verified_trainee",
   );
-  check("Profile contacts persist and revoked session requires a fresh login");
+  assert.equal((await get(page, "/auth/me")).session_id, currentSession.session_id);
+  check("Profile contacts persist without replacing the active session");
   assert.deepEqual(report.browser_errors, []);
   assert.deepEqual(report.server_errors, []);
   check("No browser exceptions or HTTP 5xx during real UI scenario");

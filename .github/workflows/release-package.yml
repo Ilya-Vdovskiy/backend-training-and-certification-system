@@ -15,12 +15,28 @@ jobs:
           sed -i "s/RELEASE_TAG=sample-0000000/RELEASE_TAG=${GITHUB_SHA}/" /tmp/lms-release.env
           python3 scripts/production.py --env-file /tmp/lms-release.env build
           docker save "lms-api:${GITHUB_SHA}" "lms-web:${GITHUB_SHA}" "lms-tools:${GITHUB_SHA}" | gzip > lms-release-images.tar.gz
-          sha256sum lms-release-images.tar.gz > lms-release-images.tar.gz.sha256
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          commit = os.environ["GITHUB_SHA"]
+          images = {}
+          for name in ("lms-api", "lms-web", "lms-tools"):
+              ref = f"{name}:{commit}"
+              image = json.loads(subprocess.check_output(["docker", "image", "inspect", ref]))[0]
+              assert image["Config"]["Labels"]["org.opencontainers.image.revision"] == commit
+              images[ref] = image["Id"]
+          schema = max(int(path.name.split("_", 1)[0]) for path in Path("migrations").glob("*.up.sql"))
+          Path("lms-release-manifest.json").write_text(json.dumps(
+              {"commit": commit, "schema_migration": schema, "images": images},
+              indent=2, sort_keys=True) + "\n")
+          PY
+          sha256sum lms-release-images.tar.gz lms-release-manifest.json > lms-release-images.tar.gz.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ github.sha }}
           path: |
             lms-release-images.tar.gz
             lms-release-images.tar.gz.sha256
+            lms-release-manifest.json
           retention-days: 7
 # No registry push, SSH, production credentials or deployment is performed.

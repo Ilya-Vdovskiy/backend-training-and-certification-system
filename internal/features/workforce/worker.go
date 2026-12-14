@@ -48,7 +48,7 @@ func (h *Handler) process(ctx context.Context, program *uuid.UUID) error {
 	if e = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(814593271)`).Scan(&locked); e != nil || !locked {
 		return e
 	}
-	rows, e := tx.Query(ctx, `SELECT p.organization_id,p.id,u.id FROM lmsapp.learning_programs p JOIN lmsapp.users u ON u.organization_id=p.organization_id AND u.role='employee' AND u.status IN('active','training') AND u.archived_at IS NULL JOIN lmsapp.organizations o ON o.id=u.organization_id AND o.is_active AND o.archived_at IS NULL JOIN lmsapp.subdivisions d ON d.id=u.subdivision_id AND d.is_active AND d.archived_at IS NULL LEFT JOIN lmsapp.position_memberships m ON m.user_id=u.id LEFT JOIN LATERAL(SELECT cycle,anchor_at FROM lmsapp.workforce_enrollments WHERE program_id=p.id AND user_id=u.id ORDER BY cycle DESC LIMIT 1)last ON true WHERE p.is_active AND ($1::uuid IS NULL OR p.id=$1) AND (p.subdivision_id IS NULL OR p.subdivision_id=u.subdivision_id) AND (NOT EXISTS(SELECT 1 FROM lmsapp.program_positions WHERE program_id=p.id) OR EXISTS(SELECT 1 FROM lmsapp.program_positions WHERE program_id=p.id AND position_id=m.position_id)) AND (last.cycle IS NULL OR p.recurrence_days IS NOT NULL AND last.anchor_at+make_interval(days=>p.recurrence_days)<=now()) ORDER BY p.id,u.id LIMIT 100`, program)
+	rows, e := tx.Query(ctx, `SELECT p.organization_id,p.id,u.id FROM lmsapp.learning_programs p JOIN lmsapp.users u ON u.organization_id=p.organization_id AND u.role='employee' AND u.status IN('active','training') AND u.archived_at IS NULL JOIN lmsapp.organizations o ON o.id=u.organization_id AND o.is_active AND o.archived_at IS NULL JOIN lmsapp.subdivisions d ON d.id=u.subdivision_id AND d.is_active AND d.archived_at IS NULL LEFT JOIN LATERAL(SELECT cycle,anchor_at FROM lmsapp.workforce_enrollments WHERE program_id=p.id AND user_id=u.id ORDER BY cycle DESC LIMIT 1)last ON true WHERE p.is_active AND ($1::uuid IS NULL OR p.id=$1) AND (p.subdivision_id IS NULL OR p.subdivision_id=u.subdivision_id) AND `+matchesProgramPosition+` AND (last.cycle IS NULL OR p.recurrence_days IS NOT NULL AND last.anchor_at+make_interval(days=>p.recurrence_days)<=now()) ORDER BY p.id,u.id LIMIT 100`, program)
 	if e != nil {
 		return e
 	}
@@ -76,7 +76,10 @@ func (h *Handler) process(ctx context.Context, program *uuid.UUID) error {
 	if e = tx.Commit(ctx); e != nil {
 		return e
 	}
-	rows, e = h.db.Query(ctx, `SELECT s.id FROM lmsapp.workforce_enrollment_steps s JOIN lmsapp.workforce_enrollments en ON en.id=s.enrollment_id WHERE ($1::uuid IS NULL OR en.program_id=$1) AND en.status='active' AND s.status<>'completed' AND s.available_at<=now() AND s.next_retry_at<=now() ORDER BY s.next_retry_at,s.available_at,s.id LIMIT 200`, program)
+	rows, e = h.db.Query(ctx, `SELECT s.id FROM lmsapp.workforce_enrollment_steps s JOIN lmsapp.workforce_enrollments en ON en.id=s.enrollment_id
+		WHERE ($1::uuid IS NULL OR en.program_id=$1) AND en.status='active' AND s.status<>'completed' AND s.available_at<=now()
+		AND (s.next_retry_at<=now() OR $1::uuid IS NOT NULL AND s.status='assigned' AND s.last_error IS NULL)
+		ORDER BY s.next_retry_at,s.available_at,s.id LIMIT 200`, program)
 	if e != nil {
 		return e
 	}
@@ -114,7 +117,7 @@ func (h *Handler) processStep(ctx context.Context, id uuid.UUID) error {
 	var available, due time.Time
 	var status string
 	var eligible bool
-	e = tx.QueryRow(ctx, `SELECT s.organization_id,en.user_id,u.subdivision_id,en.id,s.course_id,s.exam_id,s.available_at,s.due_at,s.status,(u.role='employee' AND u.status IN('active','training') AND u.archived_at IS NULL AND o.is_active AND o.archived_at IS NULL AND d.is_active AND d.archived_at IS NULL AND p.is_active AND (p.subdivision_id IS NULL OR p.subdivision_id=u.subdivision_id) AND (NOT EXISTS(SELECT 1 FROM lmsapp.program_positions WHERE program_id=p.id) OR EXISTS(SELECT 1 FROM lmsapp.program_positions pp JOIN lmsapp.position_memberships pm ON pm.position_id=pp.position_id AND pm.user_id=u.id WHERE pp.program_id=p.id))) FROM lmsapp.workforce_enrollment_steps s JOIN lmsapp.workforce_enrollments en ON en.id=s.enrollment_id JOIN lmsapp.users u ON u.id=en.user_id JOIN lmsapp.organizations o ON o.id=u.organization_id JOIN lmsapp.subdivisions d ON d.id=u.subdivision_id JOIN lmsapp.learning_programs p ON p.id=en.program_id WHERE s.id=$1 AND en.status='active' FOR UPDATE OF s`, id).Scan(&org, &user, &sub, &enrollment, &course, &exam, &available, &due, &status, &eligible)
+	e = tx.QueryRow(ctx, `SELECT s.organization_id,en.user_id,u.subdivision_id,en.id,s.course_id,s.exam_id,s.available_at,s.due_at,s.status,(u.role='employee' AND u.status IN('active','training') AND u.archived_at IS NULL AND o.is_active AND o.archived_at IS NULL AND d.is_active AND d.archived_at IS NULL AND p.is_active AND (p.subdivision_id IS NULL OR p.subdivision_id=u.subdivision_id) AND `+matchesProgramPosition+`) FROM lmsapp.workforce_enrollment_steps s JOIN lmsapp.workforce_enrollments en ON en.id=s.enrollment_id JOIN lmsapp.users u ON u.id=en.user_id JOIN lmsapp.organizations o ON o.id=u.organization_id JOIN lmsapp.subdivisions d ON d.id=u.subdivision_id JOIN lmsapp.learning_programs p ON p.id=en.program_id WHERE s.id=$1 AND en.status='active' FOR NO KEY UPDATE OF s`, id).Scan(&org, &user, &sub, &enrollment, &course, &exam, &available, &due, &status, &eligible)
 	if e != nil {
 		return e
 	}
@@ -154,7 +157,7 @@ func (h *Handler) processStep(ctx context.Context, id uuid.UUID) error {
 		return e
 	}
 	var complete bool
-	e = tx.QueryRow(ctx, `SELECT CASE WHEN $4::uuid IS NOT NULL THEN EXISTS(SELECT 1 FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=$4 AND a.status='passed' AND a.started_at>=$5) ELSE EXISTS(SELECT 1 FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules m ON m.id=b.course_module_id WHERE m.course_id=$3) AND NOT EXISTS(SELECT 1 FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules m ON m.id=b.course_module_id WHERE m.course_id=$3 AND NOT EXISTS(SELECT 1 FROM lmsapp.workforce_step_material_reads r WHERE r.step_id=$6 AND r.lesson_block_id=b.id)) AND NOT EXISTS(SELECT 1 FROM lmsapp.exams e WHERE e.course_id=$3 AND e.is_active AND (NOT EXISTS(SELECT 1 FROM lmsapp.exam_subdivisions es WHERE es.exam_id=e.id) OR EXISTS(SELECT 1 FROM lmsapp.exam_subdivisions es WHERE es.exam_id=e.id AND es.subdivision_id=$7)) AND NOT EXISTS(SELECT 1 FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status='passed' AND a.started_at>=$5)) END`, org, user, course, exam, available, id, sub).Scan(&complete)
+	e = tx.QueryRow(ctx, `SELECT CASE WHEN $4::uuid IS NOT NULL THEN EXISTS(SELECT 1 FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=$4 AND a.status='passed' AND a.workforce_step_id=$6 AND a.started_at>=$5) ELSE EXISTS(SELECT 1 FROM lmsapp.active_lesson_blocks b JOIN lmsapp.active_course_modules m ON m.id=b.course_module_id WHERE m.course_id=$3) AND NOT EXISTS(SELECT 1 FROM lmsapp.active_lesson_blocks b JOIN lmsapp.active_course_modules m ON m.id=b.course_module_id WHERE m.course_id=$3 AND NOT EXISTS(SELECT 1 FROM lmsapp.workforce_step_material_reads r WHERE r.step_id=$6 AND r.lesson_block_id=b.id)) AND NOT EXISTS(SELECT 1 FROM lmsapp.exams e WHERE e.course_id=$3 AND e.is_active AND (NOT EXISTS(SELECT 1 FROM lmsapp.exam_subdivisions es WHERE es.exam_id=e.id) OR EXISTS(SELECT 1 FROM lmsapp.exam_subdivisions es WHERE es.exam_id=e.id AND es.subdivision_id=$7)) AND NOT EXISTS(SELECT 1 FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=$2 AND a.exam_id=e.id AND a.status='passed' AND a.workforce_step_id=$6 AND a.started_at>=$5)) END`, org, user, course, exam, available, id, sub).Scan(&complete)
 	if e != nil {
 		return e
 	}

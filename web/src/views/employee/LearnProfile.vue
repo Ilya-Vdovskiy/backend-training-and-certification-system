@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
-import { request, clearSession, logout, type Row } from "../../api";
+import { request, changeAccountPassword, clearSession, logout, type Row } from "../../api";
 import { validateForm } from "../../forms";
 import { date } from "../../employee/helpers";
 import { theme, toggleTheme } from "../../theme";
@@ -13,6 +13,7 @@ const router = useRouter(),
   saving = ref(false),
   error = ref(""),
   formError = ref(""),
+  contactSuccess = ref(""),
   passwordError = ref(""),
   passwordSaving = ref(false);
 const contacts = reactive({
@@ -30,21 +31,25 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    profile.value = await request<Row>("/employee/profile");
-    for (const key of Object.keys(contacts) as (keyof typeof contacts)[])
-      contacts[key] = profile.value[key] || "";
+    updateProfile(await request<Row>("/employee/profile"));
   } catch (cause) {
     error.value = (cause as Error).message;
   } finally {
     loading.value = false;
   }
 }
+function updateProfile(value: Row) {
+  profile.value = value;
+  for (const key of Object.keys(contacts) as (keyof typeof contacts)[])
+    contacts[key] = value[key] || "";
+}
 async function save() {
   if (!validateForm("#learn-profile-form") || saving.value) return;
   saving.value = true;
   formError.value = "";
+  contactSuccess.value = "";
   try {
-    await request("/employee/profile", {
+    const updated = await request<Row>("/employee/profile", {
       method: "PATCH",
       body: Object.fromEntries(
         Object.entries(contacts).map(([key, value]) => [
@@ -53,11 +58,16 @@ async function save() {
         ]),
       ),
     });
-    clearSession();
-    await router.replace({
-      path: "/login",
-      query: { reason: "profile-updated", next: "/learn/profile" },
-    });
+    if (updated.requires_reauth) {
+      clearSession();
+      await router.replace({
+        path: "/login",
+        query: { reason: "profile-updated", next: "/learn/profile" },
+      });
+      return;
+    }
+    updateProfile(updated);
+    contactSuccess.value = "Контакты сохранены.";
   } catch (cause) {
     formError.value = (cause as Error).message;
   } finally {
@@ -73,14 +83,7 @@ async function changePassword() {
   passwordSaving.value = true;
   passwordError.value = "";
   try {
-    await request("/auth/change-password", {
-      method: "POST",
-      body: {
-        current_password: password.current_password,
-        new_password: password.new_password,
-      },
-    });
-    clearSession();
+    await changeAccountPassword(password.current_password, password.new_password);
     await router.replace({
       path: "/login",
       query: { reason: "password-updated", next: "/learn/profile" },
@@ -145,19 +148,19 @@ onMounted(load);
       </div>
       <div>
         <dt>Дата найма</dt>
-        <dd>{{ profile.hired_at ? date(profile.hired_at) : "—" }}</dd>
+        <dd>{{ profile.hired_at ? date(String(profile.hired_at).slice(0, 10)) : "—" }}</dd>
       </div>
     </dl>
     <div class="page-actions">
       <RouterLink to="/learn/results" class="button">Мои результаты</RouterLink
-      ><RouterLink to="/learn/notifications" class="button"
-        >Уведомления</RouterLink
+      ><RouterLink to="/settings" class="button"
+        >Сеансы и вход</RouterLink
       >
     </div>
     <section class="settings-row">
       <div class="settings-label">
         <h2>Контакты</h2>
-        <p>После изменения контактов потребуется снова войти в приложение.</p>
+        <p>Команда использует эти данные для связи с вами.</p>
       </div>
       <form
         id="learn-profile-form"
@@ -166,6 +169,9 @@ onMounted(load);
       >
         <div v-if="formError" class="error-box" role="alert">
           {{ formError }}
+        </div>
+        <div v-if="contactSuccess" class="notice-box success-box" role="status">
+          {{ contactSuccess }}
         </div>
         <div class="field-grid">
           <div class="field">

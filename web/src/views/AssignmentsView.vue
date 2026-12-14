@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   request,
@@ -11,6 +11,9 @@ import {
   type List,
 } from "../api";
 import { validateForm } from "../forms";
+import { organizationTimestamp } from "../timezone";
+import { date } from "../employee/helpers";
+import { vModalFocus } from "../modalFocus";
 const route = useRoute(),
   router = useRouter();
 const items = ref<Row[]>([]),
@@ -21,6 +24,8 @@ const items = ref<Row[]>([]),
   loading = ref(true),
   saving = ref(false),
   error = ref(""),
+  actionError = ref(""),
+  actingOn = ref(""),
   formError = ref(""),
   success = ref(""),
   open = ref(false),
@@ -35,6 +40,19 @@ const form = reactive({
   user_id: "",
   due_at: "",
 });
+const timeZone = computed(() => session.user?.timezone || "UTC");
+let formBaseline = "";
+function openAssignment() {
+  formBaseline = JSON.stringify(form);
+  formError.value = "";
+  open.value = true;
+}
+function closeAssignment() {
+  if (saving.value) return;
+  if (formBaseline !== JSON.stringify(form) && !confirm("Закрыть форму и потерять изменения?")) return;
+  Object.assign(form, JSON.parse(formBaseline));
+  open.value = false;
+}
 async function load() {
   loading.value = true;
   error.value = "";
@@ -69,7 +87,7 @@ onMounted(() => {
       form.course_id = route.query.course_id;
       form.content_type = "course";
     }
-    open.value = true;
+    openAssignment();
     router.replace("/assignments");
   }
   load();
@@ -83,15 +101,6 @@ function targetName(item: Row) {
       : users.value.find((user) => user.id === item.user_id)
         ? `${users.value.find((user) => user.id === item.user_id)?.last_name} ${users.value.find((user) => user.id === item.user_id)?.first_name}`
         : "Сотрудник";
-}
-function formatDate(value: string) {
-  return value
-    ? new Intl.DateTimeFormat("ru-RU", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-      }).format(new Date(value))
-    : "—";
 }
 function assignmentStatus(value: string) {
   return (
@@ -112,7 +121,7 @@ function canCancel(value: string) {
 }
 async function save() {
   formError.value = "";
-  if (!validateForm("#assignment-form")) return;
+  if (saving.value || !validateForm("#assignment-form")) return;
   const body: Row = {
     content_type: form.content_type,
     ...(form.content_type === "course"
@@ -123,14 +132,14 @@ async function save() {
   if (form.target_type === "subdivision")
     body.subdivision_id = form.subdivision_id;
   if (form.target_type === "user") body.user_id = form.user_id;
-  if (form.due_at) body.due_at = new Date(form.due_at).toISOString();
   saving.value = true;
   try {
+    if (form.due_at) body.due_at = organizationTimestamp(form.due_at, timeZone.value);
     await request("/admin/assignments", { method: "POST", body });
     open.value = false;
     success.value =
       form.content_type === "course"
-        ? "Курс назначен вместе с привязанными тестами."
+        ? "Курс назначен."
         : "Тест назначен.";
     await load();
   } catch (cause) {
@@ -139,17 +148,27 @@ async function save() {
     saving.value = false;
   }
 }
-async function cancel(item: Row) {
-  if (
-    !confirm(`Отменить назначение «${item.course_title || item.exam_title}»?`)
-  )
-    return;
+async function changeAssignment(item: Row) {
+  if (actingOn.value) return;
+  const removing = item.status === "cancelled";
+  const action = removing ? "Удалить" : "Отменить";
+  if (!confirm(`${action} назначение «${item.course_title || item.exam_title}»?`)) return;
+  actingOn.value = item.id;
+  actionError.value = "";
+  success.value = "";
   try {
-    await request(`/admin/assignments/${item.id}/cancel`, { method: "POST" });
-    success.value = "Назначение отменено.";
+    await request(`/admin/assignments/${item.id}${removing ? "" : "/cancel"}`, {
+      method: removing ? "DELETE" : "POST",
+    });
+    if (removing && items.value.length === 1 && offset.value > 0) {
+      offset.value = Math.max(0, offset.value - 50);
+    }
+    success.value = removing ? "Назначение удалено." : "Назначение отменено.";
     await load();
   } catch (cause) {
-    error.value = (cause as Error).message;
+    actionError.value = (cause as Error).message;
+  } finally {
+    actingOn.value = "";
   }
 }
 function changePage(direction: number) {
@@ -165,10 +184,7 @@ function changePage(direction: number) {
     </div>
     <button
       class="button primary"
-      @click="
-        open = true;
-        formError = '';
-      "
+      @click="openAssignment"
     >
       Назначить обучение
     </button>
@@ -176,6 +192,7 @@ function changePage(direction: number) {
   <div v-if="success" class="notice-box success-box" role="status">
     {{ success }}
   </div>
+  <div v-if="actionError" class="error-box" role="alert">{{ actionError }}</div>
   <div v-if="error" class="error-box" role="alert">
     {{ error }} <button class="link" @click="load">Повторить</button>
   </div>
@@ -203,14 +220,14 @@ function changePage(direction: number) {
             </div>
             <div class="row-subtitle">
               {{ item.content_type === "exam" ? "Тест" : "Курс" }} ·
-              {{ formatDate(item.assigned_at) }}
+              {{ date(item.assigned_at, true) }}
               <span v-if="item.linked_exam_ids?.length">
                 · тестов: {{ item.linked_exam_ids.length }}</span
               >
             </div>
           </td>
           <td>{{ targetName(item) }}</td>
-          <td>{{ formatDate(item.due_at) }}</td>
+          <td>{{ item.due_at ? date(item.due_at, true) : "—" }}</td>
           <td>
             <span
               class="badge"
@@ -230,12 +247,13 @@ function changePage(direction: number) {
           </td>
           <td class="align-right">
             <button
-              v-if="canCancel(item.status)"
+              v-if="item.status === 'cancelled' || canCancel(item.status)"
               class="link small"
               style="color: var(--negative)"
-              @click="cancel(item)"
+              :disabled="!!actingOn"
+              @click="changeAssignment(item)"
             >
-              Отменить
+              {{ item.status === "cancelled" ? "Удалить" : "Отменить" }}
             </button>
           </td>
         </tr>
@@ -254,8 +272,9 @@ function changePage(direction: number) {
       Далее
     </button>
   </div>
-  <div v-if="open" class="side-panel" @click.self="open = false">
+  <div v-if="open" class="side-panel" @click.self="closeAssignment">
     <section
+      v-modal-focus="closeAssignment"
       class="side-panel-content"
       role="dialog"
       aria-modal="true"
@@ -268,7 +287,7 @@ function changePage(direction: number) {
             Выберите курс или отдельный тест, получателей и срок.
           </p>
         </div>
-        <button class="icon-button" aria-label="Закрыть" @click="open = false">
+        <button class="icon-button" aria-label="Закрыть" @click="closeAssignment">
           ×
         </button>
       </div>
@@ -278,8 +297,8 @@ function changePage(direction: number) {
           <div class="field">
             <label for="assign-type">Тип обучения</label
             ><select id="assign-type" v-model="form.content_type" required>
-              <option value="course">Курс с привязанными тестами</option>
-              <option value="exam">Отдельный тест</option>
+              <option value="course">Курс</option>
+              <option value="exam">Тест</option>
             </select>
           </div>
           <div v-if="form.content_type === 'course'" class="field">
@@ -293,7 +312,7 @@ function changePage(direction: number) {
                 :key="course.id"
                 :value="course.id"
               >
-                {{ course.title }} · версия {{ course.version || 1 }}
+                {{ course.title }}
               </option>
             </select>
           </div>
@@ -351,15 +370,14 @@ function changePage(direction: number) {
               class="input"
               type="datetime-local"
             /><small class="muted"
-              >Необязательно. Время будет сохранено с учётом часового пояса
-              устройства.</small
+              >Необязательно. Время организации · {{ timeZone }}</small
             >
           </div>
         </div>
         <div class="form-actions">
           <button class="button primary" :disabled="saving">
             {{ saving ? "Назначаем…" : "Назначить" }}</button
-          ><button class="button" type="button" @click="open = false">
+          ><button class="button" type="button" @click="closeAssignment">
             Отмена
           </button>
         </div>

@@ -116,6 +116,29 @@ paths:
       responses:
         '204': {description: Password changed; previous token revoked}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /auth/change-login:
+    post:
+      tags: [Auth]
+      operationId: changeLogin
+      description: Requires a direct session, a permanent password and the current password.
+      parameters:
+      - {$ref: '#/components/parameters/CSRFGuard'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, current_password]
+              properties:
+                login: {type: string, minLength: 3, maxLength: 100}
+                current_password: {type: string}
+      responses:
+        '204': {description: Login changed and all previous sessions revoked}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /auth/logout:
     post:
       tags:
@@ -265,9 +288,15 @@ paths:
       tags:
       - Subdivisions
       operationId: archiveSubdivision
-      description: owner only; conflicts if active users or administrator grants remain.
+      description: Owner only. Subdivisions with non-archived accounts or administrator grants require a destination in the same organization.
+      parameters:
+      - name: move_to
+        in: query
+        description: Active destination subdivision for the accounts based in the subdivision being archived.
+        schema: {$ref: '#/components/schemas/ID'}
       responses:
         '204': {description: Archived}
+        '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
   /admin/users:
     get:
@@ -648,7 +677,7 @@ paths:
     post:
       tags: [Courses]
       operationId: restoreCourse
-      description: Restores an archived course as draft; preserves all training history.
+      description: Restores the prior published or draft state and preserves training history.
       responses:
         '200':
           description: Restored
@@ -676,8 +705,8 @@ paths:
       tags:
       - Courses
       operationId: replaceCourse
-      description: Replaces modules and blocks transactionally. Returns 409 if used content would be changed. Organization comes from
-        the current owner/admin session; administrator scope is enforced server-side.
+      description: Updates the same course and preserves its publication state. Existing module and block IDs retain learner progress.
+        Archived courses must be restored before editing.
       requestBody: {$ref: '#/components/requestBodies/Course'}
       responses:
         '200':
@@ -787,6 +816,7 @@ paths:
       tags:
       - Exams
       operationId: replaceExam
+      description: Updates the same exam, including exams linked to published courses. Attempts use the questions and settings captured when they started.
       requestBody: {$ref: '#/components/requestBodies/Exam'}
       responses:
         '200':
@@ -795,7 +825,6 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Exam'}
         '409': {$ref: '#/components/responses/Conflict'}
-      description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
     delete:
       tags:
       - Exams
@@ -863,6 +892,19 @@ paths:
               schema: {$ref: '#/components/schemas/Assignment'}
         '409': {$ref: '#/components/responses/Conflict'}
       description: Organization comes from the current owner/admin session; administrator scope is enforced server-side.
+  /admin/assignments/{id}:
+    parameters:
+    - {$ref: '#/components/parameters/ID'}
+    delete:
+      tags:
+      - Assignments
+      operationId: deleteAssignment
+      description: Removes a cancelled assignment from the list while retaining its enrollment references.
+      responses:
+        '204':
+          description: Removed
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/assignments/{id}/cancel:
     parameters:
     - {$ref: '#/components/parameters/ID'}
@@ -908,7 +950,7 @@ paths:
       operationId: analytics
       responses:
         '200':
-          description: Summary and activity
+          description: Summary, activity, delayed program stages and test questions with incorrect answers
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Analytics'}
@@ -1363,6 +1405,10 @@ components:
       - role
       - status
       - email
+      - login
+      - timezone
+      - session_id
+      - must_change_password
       properties:
         id: {$ref: '#/components/schemas/ID'}
         organization_id: {$ref: '#/components/schemas/ID'}
@@ -1378,14 +1424,19 @@ components:
           - admin
           - owner
           - super_admin
+          - employee
         status: {type: string}
-        email: {type: string, format: email}
+        email: {type: string, description: Empty when an employee has no email address.}
+        login: {type: string}
         subdivision_ids:
           type: array
           uniqueItems: true
           items: {$ref: '#/components/schemas/ID'}
           description: On creation omission derives all managed subdivisions for admin and shared organization scope for owner. Omission on update preserves existing scope. Explicit admin scope must remain a nonempty subset of managed subdivisions.
         organization_name: {type: string}
+        timezone: {type: string, example: UTC}
+        session_id: {$ref: '#/components/schemas/ID'}
+        must_change_password: {type: boolean}
         impersonator:
           type:
           - object
@@ -1539,9 +1590,16 @@ components:
       - role
       - status
       - position
-      - email
       - login
       - password
+      allOf:
+      - if:
+          properties:
+            role: {enum: [owner, admin]}
+        then:
+          required: [email]
+          properties:
+            email: {type: string, format: email, minLength: 1}
       properties:
         subdivision_id: {$ref: '#/components/schemas/ID'}
         last_name: {type: string, maxLength: 50}
@@ -1565,7 +1623,7 @@ components:
           - vacation
           - blocked
         position: {type: string, maxLength: 50}
-        email: {type: string, format: email, maxLength: 100}
+        email: {type: [string, 'null'], maxLength: 100, description: Optional for employees.}
         login: {type: string, minLength: 3, maxLength: 100}
         password: {type: string, minLength: 12, maxLength: 72}
         phone_number:
@@ -1624,7 +1682,7 @@ components:
           - vacation
           - blocked
         position: {type: string}
-        email: {type: string, format: email}
+        email: {type: [string, 'null'], maxLength: 100, description: Null clears the email address of an employee.}
         phone_number: {type: string}
         hired_at:
           type:
@@ -1701,7 +1759,7 @@ components:
           - blocked
           - archived
         position: {type: string}
-        email: {type: string, format: email}
+        email: {type: string, description: Empty when an employee has no email address.}
         hired_at:
           type:
           - string
@@ -1938,9 +1996,15 @@ components:
           - string
           - 'null'
         content:
-          description: Text and steps; optional attachments contain media_asset_id, kind, title and url. Every referenced file is checked against organization and collection scope; URL and kind are normalized from server metadata.
+          description: Ordered content blocks. Legacy text, steps and attachments are accepted. Files must be available in the collection scope.
           oneOf:
-          - {type: object, minProperties: 1}
+          - type: object
+            minProperties: 1
+            properties:
+              blocks:
+                type: array
+                minItems: 1
+                items: {$ref: '#/components/schemas/BlockInput'}
           - {type: array, minItems: 1}
         position: {type: integer, minimum: 1}
     KnowledgeItem:
@@ -1991,6 +2055,9 @@ components:
       - position
       - content
       properties:
+        id:
+          $ref: '#/components/schemas/ID'
+          description: ID of an existing element under the same parent. Omit for a new element.
         media_asset_id: {$ref: '#/components/schemas/ID'}
         type:
           type: string
@@ -2020,6 +2087,9 @@ components:
       - position
       - blocks
       properties:
+        id:
+          $ref: '#/components/schemas/ID'
+          description: ID of an existing element under the same parent. Omit for a new element.
         title: {type: string, maxLength: 50}
         description:
           type:
@@ -2109,6 +2179,9 @@ components:
       - position
       - is_correct
       properties:
+        id:
+          $ref: '#/components/schemas/ID'
+          description: ID of an existing element under the same parent. Omit for a new element.
         option_text: {type: string}
         position: {type: integer, minimum: 1}
         is_correct: {type: boolean}
@@ -2128,6 +2201,9 @@ components:
       - points
       - options
       properties:
+        id:
+          $ref: '#/components/schemas/ID'
+          description: ID of an existing element under the same parent. Omit for a new element.
         type:
           type: string
           enum:
@@ -2368,6 +2444,30 @@ components:
               courses_completed: {type: integer}
               exams_passed: {type: integer}
               exams_failed: {type: integer}
+        bottlenecks:
+          type: array
+          items:
+            type: object
+            properties:
+              step_id: {$ref: '#/components/schemas/ID'}
+              enrollment_id: {$ref: '#/components/schemas/ID'}
+              employee_name: {type: string}
+              program_title: {type: string}
+              step_title: {type: string}
+              status: {type: string}
+              due_at: {$ref: '#/components/schemas/DateTime'}
+        weak_questions:
+          type: array
+          items:
+            type: object
+            properties:
+              exam_id: {$ref: '#/components/schemas/ID'}
+              question_id: {$ref: '#/components/schemas/ID'}
+              exam_title: {type: string}
+              question_text: {type: string}
+              answers: {type: integer}
+              incorrect_answers: {type: integer}
+              error_percent: {type: number}
     ReportRow:
       type: object
       properties:

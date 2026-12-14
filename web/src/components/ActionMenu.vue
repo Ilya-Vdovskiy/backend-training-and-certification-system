@@ -112,7 +112,7 @@ onUnmounted(() => {
       :style="position"
       role="group"
       :aria-label="label"
-      @click="close()"
+      @click="close(!!($event.target as HTMLElement).closest('button'))"
     >
       <slot />
     </div>

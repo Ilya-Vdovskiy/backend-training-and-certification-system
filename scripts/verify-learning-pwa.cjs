@@ -87,9 +87,10 @@ async function main() {
       .every((url) => !url.startsWith("/api/")),
   );
   const cookie = (await context.cookies()).find(
-    (value) => value.name === "lms_session",
+    (value) => value.name === (base.protocol === "https:" ? "__Host-lms_session" : "lms_session"),
   );
   assert.ok(cookie.httpOnly && cookie.sameSite === "Lax");
+  if (base.protocol === "https:") assert.ok(cookie.secure);
   assert.ok(
     !(await page.evaluate(() => document.cookie)).includes("lms_session"),
   );

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
-	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/maintenance"
 	response "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/transport/http/response"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/adminapi"
 	"github.com/google/uuid"
@@ -27,13 +26,6 @@ func (h *Handler) Audit(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		release, ok := maintenance.Default.Enter()
-		if !ok {
-			w.Header().Set("Retry-After", "30")
-			adminapi.Error(w, 503, "maintenance in progress; retry shortly")
-			return
-		}
-		defer release()
 		fields := []string{}
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") && r.Body != nil {
 			data, err := io.ReadAll(io.LimitReader(r.Body, (1<<20)+1))

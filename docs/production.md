@@ -4,13 +4,13 @@
 
 ## Состав
 
-`Dockerfile` собирает API и одноразовый `bootstrap` на Go 1.26.4. API работает как UID/GID 10001. Web собирается существующим `web/Dockerfile`; production nginx работает без root на внутреннем 8080. В `deploy/compose.production.yaml`:
+`Dockerfile` собирает API и одноразовый `bootstrap` на Go 1.26.11. API работает как UID/GID 10001. Web собирается с Node 22.23.5, production nginx работает без root на внутреннем 8080. Сборочные и инфраструктурные образы закреплены по digest. В `deploy/compose.production.yaml`:
 
-- PostgreSQL 18.1 хранит данные в отдельном volume, работает как 999:999 во внутренней сети; отдельный migration job завершается до запуска API.
+- PostgreSQL 18.7 хранит данные в отдельном volume и работает как 999:999 во внутренней сети. Отдельный migration job завершается до запуска API.
 - Caddy принимает только 80/443 и выдаёт HTTPS для `LMS_DOMAIN`; `/api/*` направляет в API, остальные запросы — в web. `/api/v1/internal` и весь его подкаталог закрыты на шлюзе.
 - База, API и web не публикуют порты. Caddy admin API отключён. Prometheus и Alertmanager включаются отдельным профилем, их UI слушают только `127.0.0.1:9090/9093`.
-- У процессов файловая система read-only, убраны capabilities, включены `no-new-privileges`, healthchecks и ротация JSON-логов 5 × 10 MiB. Одноразовый permissions job подготавливает только корни именованных volumes; инструменты восстановления имеют необходимые файловые capabilities.
-- API получает `AUTH_COOKIE_SECURE=true`, ровно `https://LMS_DOMAIN` в `CORS_ORIGINS`, JSON-логи в stdout и доверяет `X-Real-IP` только адресу Caddy `172.29.10.10/32`.
+- У процессов файловая система read-only, убраны capabilities, включены `no-new-privileges`, healthchecks и ротация JSON-логов 5 × 10 MiB. Permissions job проверяет наличие всех volumes и подготавливает права их корней. У API отдельные тома для media, временных ZIP и read-only статуса backup.
+- API получает `APP_ENV=production`, `AUTH_COOKIE_SECURE=true`, ровно `https://LMS_DOMAIN` в `CORS_ORIGINS`, JSON-логи в stdout и доверяет `X-Real-IP` только адресу Caddy. Если отдельным проектам на одном хосте нужны непересекающиеся сети, задайте ему свои `FRONTEND_SUBNET` и `CADDY_FRONTEND_IP`.
 
 Зависимости `service_completed_successfully` и файловые Compose secrets описаны в [документации Docker](https://docs.docker.com/reference/compose-file/services/). Сертификаты и перенаправление HTTP→HTTPS управляются [Automatic HTTPS Caddy](https://caddyserver.com/docs/automatic-https).
 
@@ -33,6 +33,8 @@ python3 scripts/production.py build
 
 `config` работает с примером домена и не показывает содержимое секретов. `build` только собирает локальные release images. `up` требует настоящий домен и commit tag и не принимает пример. У каждого релиза сохраняйте commit, image IDs/digests, успешный backup ID и версию схемы; повторно опубликованные теги вместо новых commit tags не используйте.
 
+Программы обучения и общая аналитика доступны при стандартной сборке. Область данных определяется ролью и подразделениями пользователя.
+
 CLI намеренно удаляет наследованные `POSTGRES_*`, `AUTH_*`, `CORS_*`, `COMPOSE_*`, `RELEASE_TAG`, `RESTIC_*` и другие настройки из окружения процесса перед запуском Compose. Поэтому экспортированные локальным Makefile переменные `.env` не подменяют production env. Сохраняются только системные переменные и настройки самого Docker client. Все production команды вызывайте через `scripts/production.py`; прямые команды Compose в CI ниже предназначены для изолированной проверки.
 
 ## Секреты и настройки
@@ -48,7 +50,9 @@ CLI намеренно удаляет наследованные `POSTGRES_*`, `
 | `restic_password` | Шифрование и доступ к restic repository |
 | `bootstrap_password` | Одноразовый пароль первоначального администратора; в логи не выводится |
 
-В API используются `POSTGRES_PASSWORD_FILE`, `AUTH_TOKEN_KEY_FILE`, `METRICS_TOKEN_FILE`, `OPERATIONS_TOKEN_FILE`; одновременное значение `NAME` и `NAME_FILE` запрещено. Секретный файл — не более 16 KiB. Полезные настройки: `POSTGRES_MAX_CONNS=20`, `POSTGRES_MIN_CONNS=2`, `LOGGER_OUTPUT=stdout`, `LOGGER_FORMAT=json`, `OPERATIONS_STATUS_PATH=/var/lib/lms/backup-status.json`.
+В API используются `POSTGRES_PASSWORD_FILE`, `AUTH_TOKEN_KEY_FILE`, `METRICS_TOKEN_FILE`, `OPERATIONS_TOKEN_FILE`. Одновременное значение `NAME` и `NAME_FILE` запрещено. Секретный файл имеет размер до 16 KiB. Общий статус backup читается из `/var/lib/lms-status/backup-status.json`.
+
+Начальные пределы CPU/RAM и удержания Prometheus заданы в `deploy/.env.example`. Согласуйте их по суммарной нагрузке узла, включая backup и restore. На VPS отдельно оцените диск для БД, media, staging, exports и локального restic. Имя Docker-тома не резервирует ему место. Для раздельных бюджетов используйте отдельные разделы или дисковые квоты поддерживаемого volume driver. Проверяйте свободное место перед обновлением и пробное заполнение на стенде.
 
 Миграции создают таблицы под `lms_admin`; после каждой миграции tools обновляет текущие и default grants. `lms_runtime` имеет SELECT/INSERT/UPDATE/DELETE в `lmsapp`, доступ к последовательностям и USAGE схемы, без CREATE схемы/базы, superuser, CREATEDB или CREATEROLE. `lms_backup` имеет SELECT таблиц и последовательностей `lmsapp`/`public`, без INSERT. Ежедневный backup container не получает admin/runtime пароль. Migration/recovery tools получают admin пароль отдельно и не доступны через public HTTP.
 
@@ -74,7 +78,7 @@ python3 scripts/production.py bootstrap
 
 Bootstrap одноразовый, повторный запуск блокируется существованием super admin. Создайте рабочую организацию/подразделения и пользователей через административный интерфейс, проверьте права владельца и администратора. Демонстрационные seed-команды в production не запускаются.
 
-Внешние проверки: HTTPS без ошибки сертификата; HTTP перенаправляется в HTTPS; `/api/v1/healthz` и `/api/v1/readyz` возвращают 200; `/api/v1/internal/metrics` через public домен возвращает 404; вход устанавливает Secure/HttpOnly cookie. Проверьте загрузку защищённого файла, PWA и поведение после перезапуска контейнеров.
+На внешнем адресе проверьте сертификат, перенаправление HTTP на HTTPS и ответы `204` у `/api/v1/healthz` и `/api/v1/readyz`. Запрос к `/api/v1/internal/metrics` через public домен возвращает `404`. Проверьте вход с Secure/HttpOnly cookie, загрузку и выдачу защищённого файла, PWA и поведение после перезапуска контейнеров.
 
 ## Зашифрованное резервирование
 
@@ -91,10 +95,10 @@ python3 scripts/production.py status
 Backup выполняет последовательность:
 
 1. Берёт эксклюзивный lock операций и maintenance lease на 900 секунд через приватный Bearer endpoint. Дожидается `active_mutations=0`, иначе останавливается и снимает свою lease.
-2. Через read-only `lms_backup` делает `pg_dump --format=custom` всей базы, копирует media в закрытый staging, фиксирует контрольные количества строк. Символические ссылки и специальные файлы отклоняются.
+2. Оценивает свободное место для capture и резерва `BACKUP_FREE_RESERVE_BYTES`. Через read-only `lms_backup` делает `pg_dump --format=custom` всей базы, копирует media в закрытый staging и фиксирует контрольные количества строк. Символические ссылки и специальные файлы отклоняются.
 3. Проверяет, что lease не истекла, и снимает её в `finally`. Хеширование, зашифрованная загрузка и retention выполняются **после** возобновления записей.
 4. Создаёт SHA-256 manifest дампа и всех файлов, выполняет настоящий `restic backup`, затем `forget --prune` с `BACKUP_KEEP_DAILY=7`, `BACKUP_KEEP_WEEKLY=4`, `BACKUP_KEEP_MONTHLY=6`. Это [правила retention restic](https://restic.readthedocs.io/en/stable/060_forget.html), значения настраиваются в env.
-5. Атомарно пишет `last_success_unix`, `duration_seconds`, `last_error` в общий status volume и удаляет plaintext staging. Ошибки в status и CLI не содержат DSN, SQL или секретов. При SIGTERM/SIGINT выполняется снятие lease; при SIGKILL страховкой остаётся истечение lease.
+5. Атомарно пишет `last_capture_unix`, `last_success_unix`, `duration_seconds`, `last_error` в общий status volume и удаляет plaintext staging. Время restic snapshot совпадает со временем начала захвата БД. Ошибки в status и CLI не содержат DSN, SQL или секретов. При SIGTERM/SIGINT выполняется снятие lease. При SIGKILL страховкой остаётся истечение lease.
 
 Lease рассчитана на единственный API node. При длительности локального capture более 900 секунд backup отклоняется как потенциально несогласованный: нужны измерение объёмов и другой способ snapshot, а не принятие непроверенной копии. Во время backup не запускайте ручные SQL-записи или внешние процессы, обходящие API maintenance.
 
@@ -113,7 +117,7 @@ sudo systemctl enable --now lms-backup.timer lms-restore-drill.timer
 python3 scripts/production.py restore-drill
 ```
 
-Drill реально расшифровывает snapshot restic, проверяет SHA-256 дампа и каждого media-файла, создаёт собственную случайную `lms_restore_*` базу, выполняет `pg_restore`, сравнивает количество организаций, пользователей, курсов, коллекций, файлов и попыток. Затем удаляет **только свою** scratch database и временные файлы. Рабочая база и media не изменяются. Успех записывает `last_restore_test_unix` в status. Механика восстановления restic описана в [официальном руководстве](https://restic.readthedocs.io/en/stable/050_restore.html).
+Drill расшифровывает snapshot restic, проверяет SHA-256 дампа и каждого media-файла, создаёт собственную случайную `lms_restore_*` базу и выполняет `pg_restore`. По manifest сверяются количества строк, в новых копиях включая сессии, назначения, прогресс и версии. Каждая запись с локальным `storage_key` сопоставляется с файлом и сохранённым размером. Затем drill удаляет свою scratch database и временные файлы. Успех записывает `last_restore_test_unix` и `restore_duration_seconds` в status. Механика восстановления restic описана в [официальном руководстве](https://restic.readthedocs.io/en/stable/050_restore.html).
 
 Полное восстановление подготовлено только в новую базу и новый media-каталог:
 
@@ -123,11 +127,11 @@ python3 scripts/production.py restore --snapshot latest \
   --confirm restore:lms_recovered_20261120
 ```
 
-Команда требует совпадающее подтверждение имени, отказывает существующей базе/каталогу, восстанавливает и проверяет данные, выводит имя новой базы и `/recovered-media/...` в отдельном volume. Рабочая база не удаляется и не перезаписывается. Продвижение восстановленной копии — отдельная операция: остановить приём записей, проверить полученную базу и media, применить grants к выбранной базе, обновить `POSTGRES_DB` и mapping media volume, проверить readiness и выборочные пользовательские истории, после этого открыть доступ. Частично неудачную новую копию не продвигайте; исходная база остаётся доступна. Live restore здесь не выполняется.
+Команда требует совпадающее подтверждение имени, отказывает существующей базе или каталогу, проверяет данные и включает runtime/backup grants для новой базы. Она выводит имя новой базы и `/recovered-media/...` в отдельном volume. Для приёмки запустите отдельный API с новым `POSTGRES_DB` и смонтируйте соответствующий подкаталог `recovered_media` в `/var/lib/lms/media`. Подтвердите readiness, вход, историю завершённого курса и выдачу защищённого файла. Запишите интервал до предыдущей принятой записи и время от начала восстановления до рабочей проверки API. Для продвижения копии остановите приём записей, сверяйте результаты и переключайте доступ только после приёмки.
 
 ## Обновление и rollback
 
-До обновления: успешный backup/restore drill, сохранённые image IDs старого релиза, просмотр SQL и совместимости старого кода с новой схемой. Соберите новый commit-tagged release, измените `RELEASE_TAG`, запустите `up`. Пока tools снимает backup, предыдущий API продолжает обслуживать чтение и приостанавливает записи только на capture; после зашифрованной загрузки новая lease закрывает записи на время миграции. Ошибка backup/SQL останавливает следующий шаг. Если прежний API недоступен на существующей базе, автоматическое обновление остановится: сначала восстановите управляемое состояние, не обходите проверку согласованности.
+До обновления выполните backup/restore drill, сохраните image IDs старого релиза и проверьте совместимость прежнего API с новой схемой на стенде с восстановленной синтетической копией. Для пакета из CI проверьте `sha256sum -c lms-release-images.tar.gz.sha256`, загрузите образы и сопоставьте IDs с `lms-release-manifest.json`. Измените `RELEASE_TAG` и запустите `up`. Пока tools снимает backup, предыдущий API обслуживает чтение и приостанавливает записи на capture. После зашифрованной загрузки новая lease закрывает записи на время миграции. Ошибка backup или SQL останавливает следующий шаг. Если прежний API недоступен на существующей базе, сначала восстановите управляемое состояние.
 
 ```sh
 python3 scripts/production.py rollback-plan
@@ -150,8 +154,16 @@ python3 scripts/production.py monitoring
 
 Prometheus с Bearer scrape читает `lms_http_requests_total{method,route,status}`, histogram длительности, pool/DB probe, свободное место media, blocked jobs, возраст backup и незавершённый audit. Правила `deploy/alerts.yml`: API недоступен, высокий 5xx, p95 >1 s, DB недоступна/пул >90%, место <15%/<1 GiB, blocked jobs, backup старше 25 часов и незавершённый audit. Пороги — исходные для пилота; скорректируйте после измерений нагрузки.
 
-Alertmanager держит локальный UI и отправляет только внутренний аутентифицированный webhook `/api/v1/internal/alerts` со стандартным телом `{status,alerts:[{status,labels,annotations,startsAt,endsAt,fingerprint}]}`. Внешние получатели, почта и 2FA не настроены. Для просмотра локальных UI используйте SSH tunnel, не публикуйте эти порты наружу.
+Alertmanager отправляет внутренний аутентифицированный webhook `/api/v1/internal/alerts`. Доступ к локальным UI можно проверить через `http://127.0.0.1:9090/-/ready` и `http://127.0.0.1:9093/-/ready` на VPS. Для просмотра с рабочего места используйте SSH tunnel к loopback-портам.
 
-`.github/workflows/ci.yml` выполняет Go formatting/vet/unit race, Vue types/build/PWA, Python safety tests и disposable Docker-сценарий PostgreSQL→миграции→bootstrap→проверка DB ролей→зашифрованный backup→scratch restore. Все его volumes имеют отдельный CI project и удаляются после проверки. `.github/workflows/release-package.yml` запускается вручную и собирает images с commit tag в скачиваемый artifact; registry push, SSH и автоматическое развёртывание отсутствуют.
+На отдельном узле запланируйте `deploy/external_check.py` каждые пять минут. Ему нужны Python 3, restic, доступ к offsite S3/SFTP только на чтение и файл `RESTIC_PASSWORD_FILE`. Для SFTP проверьте host key и настройте ключ мониторинга для alias из `RESTIC_REPOSITORY`. Предоставьте эти параметры через секреты мониторинга. Подключите результат ненулевого exit code к каналу дежурного за пределами VPS.
 
-Локально без запуска сервисов проверены Compose configuration, синтаксис Python и unit tests безопасности tools. Docker build, HTTPS и фактический restore drill должны иметь отдельный успешный протокол QA/приёмки; подготовленные workflow не равнозначны уже выполненной проверке.
+```sh
+python3 deploy/external_check.py \
+  --readiness-url https://training.example.com/api/v1/readyz \
+  --backup-host lms-vps --max-age-seconds 90000
+```
+
+Чек проверяет HTTPS/readiness и возраст последней копии с указанным `BACKUP_HOST`, возвращает JSON и ненулевой exit code при отказе. Для приёмки назначьте владельца мониторинга и проведите два сценария на отдельном стенде: отключите API и укажите отсутствующий backup host. Сверьте доставку обеих тревог дежурному и время реакции. После успешного restore из фактической offsite-копии сохраните протокол.
+
+`.github/workflows/ci.yml` проверяет Go, Vue, Python и проходит изолированный Docker-сценарий с HTTPS, Caddy, PWA, зашифрованным backup и восстановленным API. `.github/workflows/release-package.yml` собирает образы с commit tag, manifest и контрольные суммы в скачиваемый артефакт. Приёмка на рабочем VPS включает публичный сертификат, независимую копию и проверенный откат выбранного артефакта.

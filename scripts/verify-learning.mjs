@@ -12,9 +12,10 @@ if (
   throw new Error(
     "Set QA_ALLOW_WRITES=isolated and use a disposable local API.",
   );
-const out = "out/qa-learning";
+const out = process.env.QA_OUT_DIR || "out/qa-learning";
 await mkdir(out, { recursive: true, mode: 0o700 });
 const results = [];
+const cookieName = base.protocol === "https:" ? "__Host-lms_session" : "lms_session";
 const state = {
   base: base.origin,
   stamp: Date.now().toString(36),
@@ -62,7 +63,8 @@ class Client {
       const index = first.indexOf("=");
       this.cookies.set(first.slice(0, index), first.slice(index + 1));
     }
-    const raw = await response.text();
+    const bytes = extra.bytes ? new Uint8Array(await response.arrayBuffer()) : undefined;
+    const raw = bytes ? new TextDecoder().decode(bytes) : await response.text();
     const ok = (Array.isArray(expected) ? expected : [expected]).includes(
       response.status,
     );
@@ -78,7 +80,7 @@ class Client {
       ok,
       `${this.name} ${method} ${path}: expected ${expected}, got ${response.status}: ${raw.slice(0, 400)}`,
     );
-    if (extra.response) return { response, raw };
+    if (extra.response) return { response, raw, bytes };
     return raw && response.headers.get("Content-Type")?.includes("json")
       ? JSON.parse(raw)
       : raw;
@@ -89,7 +91,7 @@ class Client {
   post(path, body, expected = 200, extra) {
     return this.call("POST", path, body, expected, extra);
   }
-  async login(account, expected = 200) {
+  async login(account, expected = 200, nextPassword = undefined) {
     const data = await this.post(
       "/auth/login",
       { login: account.login, password: account.password },
@@ -101,9 +103,21 @@ class Client {
     }
     if (expected === 200 && this.cookie)
       check(
-        !data.access_token && this.cookies.get("lms_session"),
+        !data.access_token && this.cookies.get(cookieName),
         "Browser token must be HttpOnly cookie only",
       );
+    if (expected === 200) {
+      const me = await this.get("/auth/me");
+      if (me.must_change_password) {
+        const restricted = me.role === "employee" ? "/employee/profile" : me.role === "super_admin" ? "/platform/organizations" : "/admin/subdivisions";
+        await this.get(restricted, 403);
+        const newPassword = nextPassword || password();
+        await this.post("/auth/change-password", {current_password: account.password, new_password: newPassword}, 204);
+        account.password = newPassword;
+        this.token = "";
+        await this.login(account);
+      }
+    }
     return this;
   }
 }
@@ -340,10 +354,11 @@ async function assign(owner, content, target = "organization", id, due) {
 }
 
 async function fixtures() {
-  await superClient.login({
+  state.platform = {
     login: process.env.BOOTSTRAP_ADMIN_EMAIL,
     password: process.env.BOOTSTRAP_ADMIN_PASSWORD,
-  });
+  };
+  await superClient.login(state.platform, 200, process.env.QA_BOOTSTRAP_NEXT_PASSWORD);
   const alpha = await createOrganization("alpha");
   const beta = await createOrganization("beta");
   const [a, b, c] = alpha.departments;
@@ -357,7 +372,7 @@ async function fixtures() {
   await createUser(alpha.client, "adminAB", a, "admin", "active", [a, b]);
   await createUser(beta.client, "foreign", beta.departments[0]);
   const owner = alpha.client;
-  const all = await publish(owner, courseInput("Общий курс"));
+  const allDraft = await owner.post("/admin/courses", courseInput("Общий курс"), 201);
   const scoped = await publish(
     owner,
     courseInput("Курс первого отдела", [a.id]),
@@ -382,9 +397,10 @@ async function fixtures() {
   );
   const linked = await owner.post(
     "/admin/exams",
-    { ...examInput("Проверка курса"), course_id: all.id },
+    { ...examInput("Проверка курса"), course_id: allDraft.id },
     201,
   );
+  const all = await owner.post(`/admin/courses/${allDraft.id}/publish`);
   const timed = await owner.post(
     "/admin/exams",
     { ...examInput("Истечение времени"), max_attempts: 1 },
@@ -491,7 +507,7 @@ async function verify() {
       state,
       JSON.parse(await readFile(`${out}/state.json`, "utf8")),
     );
-    await superClient.login({
+    await superClient.login(state.platform || {
       login: process.env.BOOTSTRAP_ADMIN_EMAIL,
       password: process.env.BOOTSTRAP_ADMIN_PASSWORD,
     });
@@ -506,6 +522,10 @@ async function verify() {
     return;
   }
   await fixtures();
+  if (process.env.QA_FIXTURES_ONLY === "1") {
+    await mediaAndKnowledge();
+    return;
+  }
   await permissionsAndParameters();
   await mediaAndKnowledge();
   await learningScenarios();
@@ -653,55 +673,11 @@ async function additionalScenarios() {
   );
   await saveAndSubmit(employee, replacement, correctAnswers(cancelExam));
 
-  // Re-activating a required linked test recalculates existing course progress.
-  const toggleCourse = await publish(
-    owner,
-    courseInput(`Восстановление ${stamp}`),
-  );
-  const toggleExam = await owner.post(
-    "/admin/exams",
-    {
-      ...examInput(`Тест курса ${stamp}`),
-      course_id: toggleCourse.id,
-      time_limit_minutes: null,
-    },
-    201,
-  );
-  await owner.post(`/admin/exams/${toggleExam.id}/archive`);
-  const toggleAssignment = await assign(
-    owner,
-    { id: toggleCourse.id, course: true },
-    "user",
-    state.accounts.employeeA.id,
-  );
-  for (const block of toggleCourse.modules.flatMap((value) => value.blocks))
-    await employee.post(
-      `/employee/courses/${toggleCourse.id}/blocks/${block.id}/complete`,
-    );
-  check(
-    (await employee.get(`/employee/courses/${toggleCourse.id}`))
-      .progress_status === "completed",
-    "Inactive linked exam blocked course completion",
-  );
-  await owner.post(`/admin/exams/${toggleExam.id}/restore`);
-  const reopened = await employee.get(`/employee/courses/${toggleCourse.id}`);
-  check(
-    reopened.progress_status === "in_progress" &&
-      reopened.progress_percent < 100 &&
-      reopened.total_exams === 1,
-    "Restored linked test left stale completed course progress",
-  );
-  const toggledAttempt = await employee.post(
-    `/employee/exams/${toggleExam.id}/attempts`,
-    undefined,
-    201,
-  );
-  await saveAndSubmit(employee, toggledAttempt, correctAnswers(toggleExam));
-  check(
-    (await employee.get(`/employee/courses/${toggleCourse.id}`))
-      .progress_percent === 100,
-    "Restored test result did not finish its course",
-  );
+  const addedLinked = await owner.post("/admin/exams", {
+    ...examInput(`Связанный тест ${stamp}`),
+    course_id: r.hidden.id,
+  }, 201);
+  check(addedLinked.course_id === r.hidden.id, "A test could not be linked to a published course");
 
   // An administrator reviews employees only in their managed subdivisions.
   const reviewExam = await owner.post(
@@ -808,6 +784,67 @@ async function additionalScenarios() {
   await owner.call("PATCH", "/admin/settings", {
     in_app_notifications: settings.in_app_notifications,
   });
+  await owner.call("PATCH", "/admin/settings", { timezone: "Europe/Moscow" });
+  check((await owner.get("/admin/settings")).timezone === "Europe/Moscow", "Organization timezone was not saved");
+  await owner.get("/admin/onboarding/checklist", 404);
+
+  const archiveSource = await owner.post("/admin/subdivisions", { name: `Архив ${stamp}` }, 201);
+  const archiveTarget = await owner.post("/admin/subdivisions", { name: `Перевод ${stamp}` }, 201);
+  const template = await owner.get("/admin/onboarding/import-template.csv");
+  check(template.trim() === "Фамилия;Имя;Должность;Подразделения;Телефон;Почта;ТГ;Ватсап;ВК;Дата найма", "Import template no longer uses the expected Russian columns");
+  const importPath = "/admin/onboarding/import";
+  const employeeCSV = `${template.trim()}\nИванов;Иван;Кассир;${archiveTarget.name};+79990001122;;@qa_test;+79990001122;qa_contact;10.11.2026\nИванов;Иван;Старший кассир;${archiveTarget.name};;;;;;\n`;
+  const rejected = await adminA.post(importPath, { csv: employeeCSV, dry_run: true });
+  check(!rejected.valid && rejected.imported === 0, "Import accepted a subdivision outside the administrator scope");
+  const preview = await owner.post(importPath, { csv: employeeCSV, dry_run: true });
+  check(preview.valid && preview.count === 2 && preview.imported === 0 && preview.confirmation, "Valid employee import preview failed");
+  const confirmation = { csv: employeeCSV, dry_run: false, confirmation: preview.confirmation };
+  const imported = await owner.post(importPath, confirmation, 201);
+  const repeated = await owner.post(importPath, confirmation, 201);
+  assert.deepEqual(repeated.invitations, imported.invitations, "Retry regenerated invitation links");
+  assert.deepEqual(repeated.user_ids, imported.user_ids, "Retry created duplicate employees");
+  check(imported.imported === 2 && imported.invitations.length === 2 && imported.invitations[0].login !== imported.invitations[1].login, "Import did not create unique credentials");
+  const importedUser = await owner.get(`/admin/users/${imported.user_ids[0]}`);
+  check(importedUser.status === "active" && importedUser.role === "employee" && importedUser.position === "Кассир" && importedUser.subdivision_id === archiveTarget.id, "Imported employee has incorrect role, status or employment details");
+  check(!importedUser.email && importedUser.phone_number === "+79990001122" && importedUser.telegram === "@qa_test" && importedUser.whatsapp === "+79990001122" && importedUser.vk === "qa_contact" && importedUser.hired_at?.startsWith("2026-11-10"), "Import lost optional contacts or hire date");
+  const invitation = imported.invitations[0];
+  const token = new URLSearchParams(new URL(invitation.accept_path, base).hash.slice(1)).get("token");
+  const invited = new Client("imported-employee");
+  const importedPassword = password();
+  await invited.post("/auth/invitations/inspect", { token });
+  await invited.post("/auth/invitations/accept", { token, new_password: importedPassword });
+  await invited.post("/auth/invitations/inspect", { token }, 410);
+  await invited.login({ login: invitation.login, password: importedPassword });
+
+  const noEmail = { login: `qa.${stamp}.no-email`, password: password() };
+  const employeeWithoutEmail = await owner.post("/admin/users", {
+    ...noEmail,
+    subdivision_id: archiveSource.id,
+    first_name: "Сотрудник",
+    last_name: "Без почты",
+    position: "Специалист",
+    role: "employee",
+    status: "active",
+  }, 201);
+  check(!employeeWithoutEmail.email, "Creating an employee required an email");
+  const cookieClient = await new Client("no-email", true).login(noEmail);
+  const persistent = await cookieClient.post("/auth/login", noEmail, 200, { response: true });
+  check(
+    persistent.response.headers.getSetCookie().some((cookie) => /Max-Age=2592000(?:;|$)/i.test(cookie) && /; HttpOnly/i.test(cookie)),
+    "Browser login did not issue a persistent 30-day HttpOnly session",
+  );
+  await owner.call("DELETE", `/admin/subdivisions/${archiveSource.id}`, undefined, 409);
+  await owner.call("DELETE", `/admin/subdivisions/${archiveSource.id}?move_to=${archiveTarget.id}`, undefined, 204);
+  const moved = await owner.get(`/admin/users/${employeeWithoutEmail.id}`);
+  check(moved.subdivision_id === archiveTarget.id, "Employee was not moved before archiving the subdivision");
+
+  await cookieClient.login(noEmail);
+  const login = `${noEmail.login}.renamed`;
+  await cookieClient.post("/auth/change-login", { login, current_password: noEmail.password }, 204);
+  await cookieClient.get("/auth/me", 401);
+  await new Client("old-login").login(noEmail, 401);
+  await cookieClient.login({ ...noEmail, login });
+  check((await cookieClient.get("/auth/me")).login === login, "Employee could not sign in with the updated login");
   await saveState();
 }
 
@@ -1049,7 +1086,11 @@ async function permissionsAndParameters() {
     ),
     "Multi-department admin assignment missing",
   );
-  await owner.post(`/admin/courses/${r.all.id}/archive`, undefined, 409);
+  const archived = await owner.post(`/admin/courses/${r.all.id}/archive`);
+  check(archived.status === "archived", "A published course with assignments could not be archived");
+  await employee.get(`/employee/courses/${r.all.id}`, 404);
+  const restored = await owner.post(`/admin/courses/${r.all.id}/restore`);
+  check(restored.status === "published", "Archived published course lost its publication status on restore");
   await owner.call("DELETE", `/admin/courses/${r.all.id}`, undefined, 409);
 }
 
@@ -1116,6 +1157,24 @@ async function mediaAndKnowledge() {
   );
   await employee.get(`/employee/collections/${r.globalKnowledge.id}`);
   await employee.get(`/employee/collections/${r.globalKnowledge.id}/items`);
+  const livePath = `/admin/collections/${r.globalKnowledge.id}/items`;
+  const liveEmployeePath = `/employee/collections/${r.globalKnowledge.id}/items`;
+  const live = await owner.post(livePath, {
+    type: "information",
+    name: "Порядок открытия смены",
+    content: { blocks: [{ type: "text", position: 1, content: { text: "**Подготовьте** рабочее место." } }] },
+    position: 2,
+  }, 201);
+  check((await employee.get(`${liveEmployeePath}/${live.id}`)).content.blocks.length === 1, "New block material was not visible without an assignment");
+  await owner.call("PUT", `${livePath}/${live.id}`, {
+    type: "information",
+    name: live.name,
+    content: { blocks: [{ type: "list", position: 1, content: { items: ["Сверьте расписание"] } }] },
+    position: 2,
+  });
+  check((await employee.get(`${liveEmployeePath}/${live.id}`)).content.blocks[0].type === "list", "Material edit was not visible immediately");
+  await owner.call("DELETE", `${livePath}/${live.id}`, undefined, 204);
+  await employee.get(`${liveEmployeePath}/${live.id}`, 404);
   await employee.get(
     `/employee/collections/${r.globalKnowledge.id}/items/${r.material.id}`,
   );
@@ -1305,17 +1364,27 @@ async function learningScenarios() {
     { answers: [] },
     409,
   );
-  await owner.call(
+  const examEdit = examInput(r.linked.title);
+  examEdit.course_id = r.linked.course_id;
+  examEdit.description = "Обновлено после сдачи";
+  examEdit.questions.forEach((question, index) => {
+    question.id = r.linked.questions[index].id;
+    question.options.forEach((option, optionIndex) => {
+      option.id = r.linked.questions[index].options[optionIndex].id;
+    });
+  });
+  const editedExam = await owner.call(
     "PUT",
-    `/admin/exams/${r.auto.id}`,
-    examInput("Изменённый тест"),
-    409,
+    `/admin/exams/${r.linked.id}`,
+    examEdit,
   );
-  await owner.call(
-    "PUT",
-    `/admin/courses/${r.all.id}`,
-    courseInput("Изменённый курс"),
-    409,
+  check(
+    editedExam.id === r.linked.id && editedExam.course_id === r.all.id && editedExam.is_active,
+    "A linked exam edit changed its ID, link or availability",
+  );
+  check(
+    (await employee.get(`/employee/attempts/${linked.id}`)).score_percent === 100,
+    "A linked exam edit changed an existing result",
   );
 
   const limited = await employee.post(
@@ -1430,6 +1499,8 @@ async function learningScenarios() {
     "user",
     state.accounts.employeeA.id,
   );
+  await owner.call("DELETE", `/admin/assignments/${revokedAssignment.id}`, undefined, 409);
+  await betaOwner.call("DELETE", `/admin/assignments/${revokedAssignment.id}`, undefined, 404);
   await employee.post(`/employee/courses/${revoked.id}/start`);
   await owner.post(`/admin/assignments/${revokedAssignment.id}/cancel`);
   await owner.post(
@@ -1443,10 +1514,16 @@ async function learningScenarios() {
     undefined,
     404,
   );
+  await owner.call("DELETE", `/admin/assignments/${revokedAssignment.id}`, undefined, 204);
+  await owner.call("DELETE", `/admin/assignments/${revokedAssignment.id}`, undefined, 404);
+  check(
+    !items(await owner.get("/admin/assignments")).some((item) => item.id === revokedAssignment.id),
+    "Deleted assignment still appears in the list",
+  );
   await owner.post(`/admin/courses/${revoked.id}/archive`);
   await owner.post(`/admin/courses/${revoked.id}/restore`);
   await owner.call("DELETE", `/admin/courses/${revoked.id}`, undefined, 409);
-  await owner.post(`/admin/courses/${revoked.id}/publish`);
+  await owner.post(`/admin/courses/${revoked.id}/publish`, undefined, 409);
   await assign(
     owner,
     { id: revoked.id, course: true },
@@ -1483,13 +1560,12 @@ async function learningScenarios() {
     vk: "updated",
   });
   check(
-    changed.requires_reauth &&
+    !changed.requires_reauth &&
       changed.telegram === "@updated" &&
       changed.whatsapp == null,
     "Contact changes not saved",
   );
-  await employeeC.get("/auth/me", 401);
-  await employeeC.login(state.accounts.employeeC);
+  await employeeC.get("/auth/me");
   await employeeC.post(
     "/auth/change-password",
     {
@@ -1569,13 +1645,34 @@ async function learningScenarios() {
   await adminA.get("/admin/dashboard/summary");
   await adminAB.get("/admin/analytics/results");
   await owner.get(`/admin/users/${state.accounts.employeeA.id}/progress`);
-  const csv = await owner.get(
+  const csv = await owner.call(
+    "GET",
     `/admin/reports/export.csv?user_id=${state.accounts.employeeA.id}`,
+    undefined,
+    200,
+    { response: true, bytes: true },
   );
   check(
-    csv.includes("100") && csv.includes("Общий курс"),
+    csv.raw.includes("100") && csv.raw.includes("Общий курс"),
     "CSV export omitted real completion",
   );
+  // Response.text() removes the BOM, so inspect the exported bytes separately.
+  const csvBytes = csv.bytes;
+  check(csvBytes[0] === 0xef && csvBytes[1] === 0xbb && csvBytes[2] === 0xbf, "CSV has no UTF-8 BOM");
+
+  const courseEdit = courseInput(r.all.title);
+  courseEdit.description = "Дополнение к общему курсу";
+  courseEdit.modules.forEach((module, index) => {
+    module.id = r.all.modules[index].id;
+    module.blocks.forEach((block, blockIndex) => {
+      block.id = r.all.modules[index].blocks[blockIndex].id;
+    });
+  });
+  const editedCourse = await owner.call("PUT", `/admin/courses/${r.all.id}`, courseEdit);
+  check(editedCourse.id === r.all.id && editedCourse.status === "published", "Course edit changed publication or ID");
+  check(editedCourse.modules[0].blocks[0].id === courseEdit.modules[0].blocks[0].id, "Course edit changed an unchanged block ID");
+  const employeeCourse = await employee.get(`/employee/courses/${r.all.id}`);
+  check(employeeCourse.progress_percent === 100 && employeeCourse.description === courseEdit.description, "Employee did not retain progress on the updated course");
 
   // Let a real one-minute deadline pass; no database clock edits or fake timers.
   const remaining = Date.parse(timed.deadline_at) - Date.now() + 1200;

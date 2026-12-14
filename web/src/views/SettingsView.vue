@@ -1,29 +1,40 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
-import { useRouter } from "vue-router";
-import { clearSession, request, session, type Row } from "../api";
+import { onMounted, ref } from "vue";
+import { request, session, type Row } from "../api";
+import AccountCredentials from "../components/AccountCredentials.vue";
+import ActiveSessions from "../components/ActiveSessions.vue";
 import { theme, toggleTheme } from "../theme";
 import { canInstall, installApp, standalone } from "../install";
-const router = useRouter();
-const loading = ref(true),
-  saving = ref(false),
-  error = ref(""),
-  success = ref(""),
-  passwordError = ref(""),
-  passwordSaving = ref(false);
-const settings = reactive({
-  locale: "ru-RU",
-  timezone: "Europe/Moscow",
-  email_notifications: true,
-  in_app_notifications: true,
-});
-const password = reactive({ current_password: "", new_password: "" });
+const loading = ref(true), saving = ref(false), error = ref(""), success = ref("");
+const timezone = ref<string | null>(null);
+const timezones = [
+  ["UTC", "Мировое время (UTC)"],
+  ["Europe/Kaliningrad", "Калининград (UTC+2)"],
+  ["Europe/Moscow", "Москва, Санкт-Петербург (UTC+3)"],
+  ["Europe/Samara", "Самара, Ижевск (UTC+4)"],
+  ["Asia/Yekaterinburg", "Екатеринбург, Уфа (UTC+5)"],
+  ["Asia/Omsk", "Омск (UTC+6)"],
+  ["Asia/Novosibirsk", "Новосибирск, Красноярск (UTC+7)"],
+  ["Asia/Irkutsk", "Иркутск, Улан-Удэ (UTC+8)"],
+  ["Asia/Yakutsk", "Якутск, Чита (UTC+9)"],
+  ["Asia/Vladivostok", "Владивосток, Хабаровск (UTC+10)"],
+  ["Asia/Magadan", "Магадан, Южно-Сахалинск (UTC+11)"],
+  ["Asia/Kamchatka", "Петропавловск-Камчатский, Анадырь (UTC+12)"],
+  ["Europe/Minsk", "Минск"],
+  ["Asia/Almaty", "Алматы, Астана"],
+  ["Asia/Tashkent", "Ташкент"],
+  ["Asia/Yerevan", "Ереван"],
+  ["Asia/Tbilisi", "Тбилиси"],
+  ["Asia/Baku", "Баку"],
+];
 async function load() {
   loading.value = true;
   error.value = "";
   try {
-    if (session.user?.role === "owner")
-      Object.assign(settings, await request<Row>("/admin/settings"));
+    if (session.user?.role === "owner") {
+      const current = await request<Row>("/admin/settings");
+      timezone.value = current.timezone;
+    }
   } catch (cause) {
     error.value = (cause as Error).message;
   } finally {
@@ -35,33 +46,16 @@ async function save() {
   error.value = "";
   success.value = "";
   try {
-    await request("/admin/settings", {
+    const updated = await request<Row>("/admin/settings", {
       method: "PATCH",
-      body: { ...settings, organization_id: undefined },
+      body: { timezone: timezone.value },
     });
+    if (session.user) session.user.timezone = updated.timezone;
     success.value = "Настройки сохранены.";
   } catch (cause) {
     error.value = (cause as Error).message;
   } finally {
     saving.value = false;
-  }
-}
-async function changePassword() {
-  passwordSaving.value = true;
-  passwordError.value = "";
-  try {
-    await request("/auth/change-password", {
-      method: "POST",
-      body: { ...password },
-    });
-    clearSession();
-    await router.replace("/login");
-  } catch (cause) {
-    passwordError.value = (cause as Error).message;
-  } finally {
-    passwordSaving.value = false;
-    password.current_password = "";
-    password.new_password = "";
   }
 }
 onMounted(load);
@@ -70,7 +64,7 @@ onMounted(load);
   <div class="page-head">
     <div>
       <h1>Настройки</h1>
-      <p>Параметры организации и вашей учётной записи</p>
+      <p>{{ session.user?.role === "owner" ? "Часовой пояс организации и настройки аккаунта" : "Настройки аккаунта и приложения" }}</p>
     </div>
   </div>
   <div v-if="error" class="error-box" role="alert">
@@ -80,34 +74,21 @@ onMounted(load);
     {{ success }}
   </div>
   <div v-if="loading" class="loading">Загружаем настройки…</div>
-  <template v-else
-    ><div v-if="session.user?.role === 'owner'" class="settings-row">
+  <template v-else>
+    <div v-if="session.user?.role === 'owner' && timezone !== null" class="settings-row">
       <div class="settings-label">
-        <h2>Регион и время</h2>
-        <p>Язык и часовой пояс для дат и уведомлений организации.</p>
+        <h2>Время организации</h2>
+        <p>Используется для сроков обучения.</p>
       </div>
       <form class="settings-panel" @submit.prevent="save">
         <div class="field">
-          <label for="locale">Локаль</label
-          ><input
-            id="locale"
-            v-model="settings.locale"
-            class="input"
-            placeholder="ru-RU"
-            required
-          />
-        </div>
-        <div class="field">
-          <label for="timezone">Часовой пояс</label
-          ><input
-            id="timezone"
-            v-model="settings.timezone"
-            class="input"
-            placeholder="Europe/Moscow"
-            required
-          /><small class="muted"
-            >Название зоны из базы IANA, например Europe/Moscow.</small
-          >
+          <label for="timezone">Часовой пояс</label>
+          <select id="timezone" v-model="timezone" class="input" required>
+            <option v-if="!timezones.some(([zone]) => zone === timezone)" :value="timezone">
+              {{ timezone.split("/").at(-1)?.replaceAll("_", " ") }} (текущий)
+            </option>
+            <option v-for="[zone, label] in timezones" :key="zone" :value="zone">{{ label }}</option>
+          </select>
         </div>
         <div class="form-actions">
           <button class="button primary" :disabled="saving">
@@ -116,39 +97,8 @@ onMounted(load);
         </div>
       </form>
     </div>
-    <div v-if="session.user?.role === 'owner'" class="settings-row">
-      <div class="settings-label">
-        <h2>Уведомления</h2>
-        <p>
-          Предпочтения организации. Доставка уведомлений будет доступна после
-          подключения отдельного сервиса.
-        </p>
-      </div>
-      <div class="settings-panel">
-        <label class="switch-row"
-          ><span
-            ><strong>Почтовые уведомления</strong
-            ><small>Сохранить предпочтение для писем</small></span
-          ><input
-            v-model="settings.email_notifications"
-            type="checkbox"
-            aria-label="Почтовые уведомления" /></label
-        ><label class="switch-row"
-          ><span
-            ><strong>Уведомления в приложении</strong
-            ><small>Сохранить предпочтение для панели</small></span
-          ><input
-            v-model="settings.in_app_notifications"
-            type="checkbox"
-            aria-label="Уведомления в приложении"
-        /></label>
-        <div class="form-actions">
-          <button class="button primary" :disabled="saving" @click="save">
-            Сохранить
-          </button>
-        </div>
-      </div>
-    </div>
+    <ActiveSessions />
+    <AccountCredentials next="/settings" />
     <div class="settings-row">
       <div class="settings-label">
         <h2>Внешний вид и установка</h2>
@@ -180,47 +130,5 @@ onMounted(load);
         </div>
       </div>
     </div>
-    <div v-if="!session.user?.impersonator" class="settings-row">
-      <div class="settings-label">
-        <h2>Безопасность</h2>
-        <p>
-          После смены пароля все текущие сеансы завершатся. Войдите с новым
-          паролем.
-        </p>
-      </div>
-      <form class="settings-panel" @submit.prevent="changePassword">
-        <div v-if="passwordError" class="error-box" role="alert">
-          {{ passwordError }}
-        </div>
-        <div class="field">
-          <label for="current-password">Текущий пароль</label
-          ><input
-            id="current-password"
-            v-model="password.current_password"
-            class="input"
-            type="password"
-            autocomplete="current-password"
-            required
-          />
-        </div>
-        <div class="field">
-          <label for="new-password">Новый пароль</label
-          ><input
-            id="new-password"
-            v-model="password.new_password"
-            class="input"
-            type="password"
-            autocomplete="new-password"
-            minlength="12"
-            required
-          />
-        </div>
-        <div class="form-actions">
-          <button class="button" :disabled="passwordSaving">
-            Изменить пароль
-          </button>
-        </div>
-      </form>
-    </div></template
-  >
+  </template>
 </template>

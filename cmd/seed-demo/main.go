@@ -210,11 +210,16 @@ func writeCredentials(accounts []account) error {
 
 func insertAccounts(ctx context.Context, tx pgx.Tx, accounts []account) error {
 	for _, a := range accounts {
+		var email *string
+		if a.role != "employee" {
+			address := a.login + "@demo.example.test"
+			email = &address
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO lmsapp.users
 			(id,organization_id,subdivision_id,first_name,last_name,role,status,position,email,phone_number,hired_at,telegram,whatsapp,vk)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$10,$13)`,
 			a.id, a.organizationID, a.subdivisionID, a.firstName, a.lastName, a.role, a.status,
-			a.position, a.login+"@demo.example.test", a.phone, a.hiredAt, a.telegram, a.vk); err != nil {
+			a.position, email, a.phone, a.hiredAt, a.telegram, a.vk); err != nil {
 			return fmt.Errorf("create demo user %s: %w", a.login, err)
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO lmsapp.auth_details(user_id,login,password_hash) VALUES($1,$2,$3)`, a.id, a.login, a.hash); err != nil {

@@ -1,21 +1,7 @@
 <script lang="ts">
 import { defineComponent, h, type VNodeChild } from "vue";
+import { loadRichText, richTextMarker, safeMarkdownHref } from "../richText";
 import "../editor.css";
-
-export function safeMarkdownHref(value: string): string | null {
-  const text = value.trim();
-  if (!text || /[\u0000-\u0020\u007f]/.test(text)) return null;
-  if (/^#[\p{L}\p{N}_-]*$/u.test(text)) return text;
-  if (!/^(https?:|mailto:|tel:)/i.test(text)) return null;
-  try {
-    const url = new URL(text);
-    return ["http:", "https:", "mailto:", "tel:"].includes(url.protocol)
-      ? url.href
-      : null;
-  } catch {
-    return null;
-  }
-}
 
 // Text becomes escaped Vue text nodes. Raw HTML, remote images and arbitrary
 // URL schemes are never interpreted; previews do not use innerHTML.
@@ -137,7 +123,12 @@ export default defineComponent({
   name: "MarkdownView",
   props: { source: { type: String, default: "" } },
   setup(props) {
-    return () => h("div", { class: "markdown-view" }, blocks(props.source));
+    return () => {
+      const source = props.source || "";
+      return source.startsWith(richTextMarker)
+        ? h("div", { class: "markdown-view", innerHTML: loadRichText(source).innerHTML })
+        : h("div", { class: "markdown-view" }, blocks(source));
+    };
   },
 });
 </script>

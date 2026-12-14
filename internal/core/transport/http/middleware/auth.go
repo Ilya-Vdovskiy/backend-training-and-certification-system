@@ -3,6 +3,7 @@ package core_http_middleware
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -52,7 +53,11 @@ func Authenticate(verifier TokenVerifier) Middleware {
 			}
 			principal, err := verifier.VerifyToken(r.Context(), token)
 			if err != nil {
-				writeAuthError(w, http.StatusUnauthorized)
+				status := http.StatusUnauthorized
+				if errors.Is(err, core_auth.ErrStorageUnavailable) {
+					status = http.StatusServiceUnavailable
+				}
+				writeAuthError(w, status)
 				return
 			}
 			if principal.MustChangePassword && principal.ActorID == [16]byte{} && r.URL.Path != "/api/v1/auth/me" && r.URL.Path != "/api/v1/auth/change-password" && r.URL.Path != "/api/v1/auth/logout" && !strings.HasPrefix(r.URL.Path, "/api/v1/auth/sessions") {

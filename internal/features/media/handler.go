@@ -39,6 +39,8 @@ func NewHandler(pool core_postgres_pool.Pool) *Handler {
 	return &Handler{pool: pool, storagePath: path, uploadSlots: make(chan struct{}, 4)}
 }
 
+func (h *Handler) StoragePath() string { return h.storagePath }
+
 func (h *Handler) Routes() []core_http_server.Route {
 	return []core_http_server.Route{
 		{Method: http.MethodGet, Path: "/admin/media", Handler: h.List},
@@ -80,7 +82,8 @@ func validKind(kind string) bool {
 	}
 }
 
-func validHTTPSURL(raw string) bool {
+// ValidHTTPSURL verifies an external media link before storage or manual navigation.
+func ValidHTTPSURL(raw string) bool {
 	if raw == "" || len(raw) > 2048 || strings.TrimSpace(raw) != raw {
 		return false
 	}
@@ -123,10 +126,10 @@ func validDNSName(host string) bool {
 }
 
 func (r createRequest) validate() bool {
-	if !validKind(r.Kind) || !validHTTPSURL(r.URL) {
+	if !validKind(r.Kind) || !ValidHTTPSURL(r.URL) {
 		return false
 	}
-	if r.PosterURL != nil && !validHTTPSURL(*r.PosterURL) {
+	if r.PosterURL != nil && !ValidHTTPSURL(*r.PosterURL) {
 		return false
 	}
 	if r.Title != nil {
@@ -292,7 +295,11 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	const refs = `NOT EXISTS(SELECT 1 FROM lmsapp.lesson_blocks b WHERE b.media_asset_id=m.id AND b.organization_id=m.organization_id) AND NOT EXISTS(SELECT 1 FROM lmsapp.users u WHERE u.organization_id=m.organization_id AND u.avatar_url=m.url) AND NOT EXISTS(SELECT 1 FROM lmsapp.organizations o WHERE o.id=m.organization_id AND o.logo_url=m.url) AND NOT EXISTS(SELECT 1 FROM lmsapp.dishes d WHERE d.organization_id=m.organization_id AND d.components::text LIKE '%'||m.id::text||'%')`
+	const refs = `NOT EXISTS(SELECT 1 FROM lmsapp.lesson_blocks b WHERE b.media_asset_id=m.id AND b.organization_id=m.organization_id)
+		AND NOT EXISTS(SELECT 1 FROM lmsapp.collection_version_media v WHERE v.media_asset_id=m.id AND v.organization_id=m.organization_id)
+		AND NOT EXISTS(SELECT 1 FROM lmsapp.users u WHERE u.organization_id=m.organization_id AND u.avatar_url=m.url)
+		AND NOT EXISTS(SELECT 1 FROM lmsapp.organizations o WHERE o.id=m.organization_id AND o.logo_url=m.url)
+		AND NOT EXISTS(SELECT 1 FROM lmsapp.knowledge_item_media km WHERE km.organization_id=m.organization_id AND km.media_asset_id=m.id)`
 	var key *string
 	err = h.pool.QueryRow(ctx, `DELETE FROM lmsapp.media_assets m WHERE m.id=$1 AND m.organization_id=$2 AND (NOT $3::boolean OR (cardinality(m.subdivision_ids)>0 AND m.subdivision_ids <@ $4::uuid[])) AND `+refs+` RETURNING storage_key`, id, p.OrganizationID, p.Role == "admin", p.ScopeIDs()).Scan(&key)
 	if err == nil {
@@ -306,7 +313,7 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 	if !errors.Is(err, core_postgres_pool.ErrNoRows) {
 		var pe *pgconn.PgError
-		if errors.As(err, &pe) && pe.Code == "23503" {
+		if errors.As(err, &pe) && (pe.Code == "23503" || pe.Code == "23001") {
 			writeError(w, 409, "media is in use")
 			return
 		}

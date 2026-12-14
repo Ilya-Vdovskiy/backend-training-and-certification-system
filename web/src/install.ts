@@ -7,6 +7,7 @@ type InstallEvent = Event & {
 let pending: InstallEvent | null = null;
 export const canInstall = ref(false);
 export const standalone = ref(matchMedia("(display-mode: standalone)").matches);
+export const updateReady = ref(false);
 window.addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();
   pending = event as InstallEvent;
@@ -24,4 +25,20 @@ export async function installApp() {
   canInstall.value = false;
   await event.prompt();
   await event.userChoice;
+}
+
+export async function registerWorker() {
+  const registration = await navigator.serviceWorker.register("/sw.js", {
+    updateViaCache: "none",
+  });
+  function showWaitingUpdate() {
+    updateReady.value = !!registration.waiting && !!navigator.serviceWorker.controller;
+  }
+  function watchInstalling() {
+    registration.installing?.addEventListener("statechange", showWaitingUpdate);
+  }
+  showWaitingUpdate();
+  watchInstalling();
+  registration.addEventListener("updatefound", watchInstalling);
+  navigator.serviceWorker.addEventListener("controllerchange", showWaitingUpdate);
 }

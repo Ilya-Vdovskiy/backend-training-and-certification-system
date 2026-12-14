@@ -34,9 +34,6 @@ func attachmentsForScope(ctx context.Context, q resourcescope.Queryer, p coreaut
 	if _, present := object["media_asset_id"]; present {
 		attachments = append(attachments, object)
 	}
-	if len(attachments) == 0 {
-		return content, nil
-	}
 	for _, raw := range attachments {
 		item, ok := raw.(map[string]any)
 		if !ok {
@@ -62,6 +59,33 @@ func attachmentsForScope(ctx context.Context, q resourcescope.Queryer, p coreaut
 			return nil, fmt.Errorf("attachment kind does not match file: %w", errInvalid)
 		}
 		item["media_asset_id"], item["kind"], item["url"] = id.String(), kind, url
+	}
+	if blocks, _ := object["blocks"].([]any); len(blocks) > 0 {
+		for _, raw := range blocks {
+			block, ok := raw.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("invalid content block: %w", errInvalid)
+			}
+			delete(block, "media_url")
+			if value, present := block["id"]; !present || value == nil || value == uuid.Nil.String() {
+				block["id"] = uuid.NewString()
+			}
+			if value, present := block["media_asset_id"]; present && value != nil {
+				rawID, ok := value.(string)
+				id, err := uuid.Parse(rawID)
+				if !ok || err != nil || id == uuid.Nil {
+					return nil, fmt.Errorf("invalid block media_asset_id: %w", errInvalid)
+				}
+				kind, _ := block["type"].(string)
+				if kind != "video" && kind != "image" && kind != "file" {
+					kind = ""
+				}
+				if err = resourcescope.Media(ctx, q, p, id, scope, kind); err != nil {
+					return nil, err
+				}
+				block["media_asset_id"] = id.String()
+			}
+		}
 	}
 	normalized, err := json.Marshal(object)
 	return normalized, err

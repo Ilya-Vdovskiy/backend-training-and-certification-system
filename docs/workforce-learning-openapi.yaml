@@ -1,119 +1,11 @@
 openapi: 3.1.0
 info:
-  title: Workforce Learning API
+  title: Learning Programs API
   version: 1.0.0
-  description: Job-position curricula, repeat cycles, competency evidence, practical
-    mentoring and actionable analytics. All resources are organization scoped; administrators
-    are limited to managed departments. Existing cookie authentication and CSRF protection
-    apply.
+  description: Learning programs and repeat cycles. Administrators are limited to managed departments.
 servers:
 - url: /api/v1
 paths:
-  /admin/positions:
-    get:
-      summary: List job positions (owner writes)
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/List'
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      parameters:
-      - name: limit
-        in: query
-        schema:
-          type: integer
-          default: 50
-          minimum: 1
-          maximum: 100
-      - name: offset
-        in: query
-        schema:
-          type: integer
-          default: 0
-          minimum: 0
-          maximum: 1000000
-    post:
-      summary: Create job positions (owner writes)
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Position'
-  /admin/positions/{id}:
-    put:
-      summary: Replace job positions (owner writes)
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema: &id001
-          type: string
-          format: uuid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Position'
   /admin/programs:
     get:
       summary: List learning programs
@@ -125,17 +17,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/List'
         '400':
-          description: Invalid schedule, content scope, references or assessment
+          description: Invalid schedule, content scope or references
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Role, organization, department or mentor access denied
+          description: Role, organization, or department access denied
         '404':
           description: Resource absent or outside scope
         '409':
-          description: Resource conflict or immutable assessment already submitted
+          description: Resource conflict
       security:
       - sessionCookie: []
       parameters:
@@ -163,17 +55,17 @@ paths:
               schema:
                 type: object
         '400':
-          description: Invalid schedule, content scope, references or assessment
+          description: Invalid schedule, content scope or references
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Role, organization, department or mentor access denied
+          description: Role, organization, or department access denied
         '404':
           description: Resource absent or outside scope
         '409':
-          description: Resource conflict or immutable assessment already submitted
+          description: Resource conflict
       security:
       - sessionCookie: []
       requestBody:
@@ -193,24 +85,24 @@ paths:
               schema:
                 type: object
         '400':
-          description: Invalid schedule, content scope, references or assessment
+          description: Invalid schedule, content scope or references
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Role, organization, department or mentor access denied
+          description: Role, organization, or department access denied
         '404':
           description: Resource absent or outside scope
         '409':
-          description: Resource conflict or immutable assessment already submitted
+          description: Resource conflict
       security:
       - sessionCookie: []
       parameters:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema: {type: string, format: uuid}
       requestBody:
         required: true
         content:
@@ -227,298 +119,24 @@ paths:
               schema:
                 type: object
         '400':
-          description: Invalid schedule, content scope, references or assessment
+          description: Invalid schedule, content scope or references
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Role, organization, department or mentor access denied
+          description: Role, organization, or department access denied
         '404':
           description: Resource absent or outside scope
         '409':
-          description: Resource conflict or immutable assessment already submitted
+          description: Resource conflict
       security:
       - sessionCookie: []
       parameters:
       - name: id
         in: path
         required: true
-        schema: *id001
-  /admin/competencies:
-    get:
-      summary: List position competency requirements
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/List'
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      parameters:
-      - name: limit
-        in: query
-        schema:
-          type: integer
-          default: 50
-          minimum: 1
-          maximum: 100
-      - name: offset
-        in: query
-        schema:
-          type: integer
-          default: 0
-          minimum: 0
-          maximum: 1000000
-    post:
-      summary: Create position competency requirements
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Competency'
-  /admin/competencies/{id}:
-    put:
-      summary: Replace position competency requirements
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema: *id001
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Competency'
-  /admin/practice-templates:
-    get:
-      summary: List versioned practical rubrics
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/List'
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      parameters:
-      - name: limit
-        in: query
-        schema:
-          type: integer
-          default: 50
-          minimum: 1
-          maximum: 100
-      - name: offset
-        in: query
-        schema:
-          type: integer
-          default: 0
-          minimum: 0
-          maximum: 1000000
-    post:
-      summary: Create versioned practical rubrics
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Template'
-  /admin/practice-templates/{id}:
-    put:
-      summary: Replace versioned practical rubrics
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema: *id001
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Template'
-  /admin/position-memberships:
-    get:
-      summary: List scoped employees and primary positions
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/List'
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      parameters:
-      - name: limit
-        in: query
-        schema:
-          type: integer
-          default: 50
-          minimum: 1
-          maximum: 100
-      - name: offset
-        in: query
-        schema:
-          type: integer
-          default: 0
-          minimum: 0
-          maximum: 1000000
-    put:
-      summary: Assign primary position to scoped employee
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Membership'
+        schema: {type: string, format: uuid}
   /admin/programs/{id}/enroll:
     post:
       summary: Enroll eligible employee; reuse latest cycle until recurrence due
@@ -530,24 +148,24 @@ paths:
               schema:
                 type: object
         '400':
-          description: Invalid schedule, content scope, references or assessment
+          description: Invalid schedule, content scope or references
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Role, organization, department or mentor access denied
+          description: Role, organization, or department access denied
         '404':
           description: Resource absent or outside scope
         '409':
-          description: Resource conflict or immutable assessment already submitted
+          description: Resource conflict
       security:
       - sessionCookie: []
       parameters:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema: {type: string, format: uuid}
       requestBody:
         required: true
         content:
@@ -565,190 +183,24 @@ paths:
               schema:
                 type: object
         '400':
-          description: Invalid schedule, content scope, references or assessment
+          description: Invalid schedule, content scope or references
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Role, organization, department or mentor access denied
+          description: Role, organization, or department access denied
         '404':
           description: Resource absent or outside scope
         '409':
-          description: Resource conflict or immutable assessment already submitted
+          description: Resource conflict
       security:
       - sessionCookie: []
       parameters:
       - name: id
         in: path
         required: true
-        schema: *id001
-  /admin/competency-matrix:
-    get:
-      summary: Current readiness and dated evidence for scoped employees
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/List'
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      parameters:
-      - name: limit
-        in: query
-        schema:
-          type: integer
-          default: 50
-          minimum: 1
-          maximum: 100
-      - name: offset
-        in: query
-        schema:
-          type: integer
-          default: 0
-          minimum: 0
-          maximum: 1000000
-  /admin/practice-assignments:
-    get:
-      summary: List scoped practical assessments
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/List'
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      parameters:
-      - name: limit
-        in: query
-        schema:
-          type: integer
-          default: 50
-          minimum: 1
-          maximum: 100
-      - name: offset
-        in: query
-        schema:
-          type: integer
-          default: 0
-          minimum: 0
-          maximum: 1000000
-    post:
-      summary: Assign pinned rubric and explicit mentor
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PracticeAssignment'
-  /admin/practice-assignments/{id}/submit:
-    post:
-      summary: Submit immutable practical evidence as assigned manager mentor
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema: *id001
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Assessment'
-  /admin/workforce-analytics:
-    get:
-      summary: Actionable bottlenecks, expiring competencies and weak questions
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
+        schema: {type: string, format: uuid}
   /employee/programs:
     get:
       summary: List own enrollment cycles and progress
@@ -760,17 +212,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/List'
         '400':
-          description: Invalid schedule, content scope, references or assessment
+          description: Invalid schedule, content scope or references
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Role, organization, department or mentor access denied
+          description: Role, organization, or department access denied
         '404':
           description: Resource absent or outside scope
         '409':
-          description: Resource conflict or immutable assessment already submitted
+          description: Resource conflict
       security:
       - sessionCookie: []
       parameters:
@@ -799,24 +251,24 @@ paths:
               schema:
                 type: object
         '400':
-          description: Invalid schedule, content scope, references or assessment
+          description: Invalid schedule, content scope or references
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Role, organization, department or mentor access denied
+          description: Role, organization, or department access denied
         '404':
           description: Resource absent or outside scope
         '409':
-          description: Resource conflict or immutable assessment already submitted
+          description: Resource conflict
       security:
       - sessionCookie: []
       parameters:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema: {type: string, format: uuid}
   /employee/programs/{id}/steps/{step_id}/materials/{block_id}/complete:
     post:
       summary: Confirm one material in current cycle without resetting historical
@@ -829,145 +281,32 @@ paths:
               schema:
                 type: object
         '400':
-          description: Invalid schedule, content scope, references or assessment
+          description: Invalid schedule, content scope or references
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Role, organization, department or mentor access denied
+          description: Role, organization, or department access denied
         '404':
           description: Resource absent or outside scope
         '409':
-          description: Resource conflict or immutable assessment already submitted
+          description: Resource conflict
       security:
       - sessionCookie: []
       parameters:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema: {type: string, format: uuid}
       - name: step_id
         in: path
         required: true
-        schema: *id001
+        schema: {type: string, format: uuid}
       - name: block_id
         in: path
         required: true
-        schema: *id001
-  /employee/skills:
-    get:
-      summary: Own current competency requirements and practical evidence
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/List'
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      parameters:
-      - name: page
-        in: query
-        schema:
-          type: integer
-          default: 1
-          minimum: 1
-          maximum: 50000
-      - name: page_size
-        in: query
-        schema:
-          type: integer
-          default: 20
-          minimum: 1
-          maximum: 100
-  /employee/mentoring:
-    get:
-      summary: List only explicitly assigned trainees and pinned rubrics
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/List'
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      parameters:
-      - name: page
-        in: query
-        schema:
-          type: integer
-          default: 1
-          minimum: 1
-          maximum: 50000
-      - name: page_size
-        in: query
-        schema:
-          type: integer
-          default: 20
-          minimum: 1
-          maximum: 100
-  /employee/mentoring/{id}/submit:
-    post:
-      summary: Submit immutable assessment as explicitly assigned employee mentor
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-        '400':
-          description: Invalid schedule, content scope, references or assessment
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Role, organization, department or mentor access denied
-        '404':
-          description: Resource absent or outside scope
-        '409':
-          description: Resource conflict or immutable assessment already submitted
-      security:
-      - sessionCookie: []
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema: *id001
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Assessment'
+        schema: {type: string, format: uuid}
 components:
   securitySchemes:
     sessionCookie:
@@ -977,31 +316,6 @@ components:
       description: 'Existing authenticated session cookie; send X-CSRF-Guard: 1 for
         mutations according to the shared client.'
   schemas:
-    Position:
-      type: object
-      additionalProperties: false
-      properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 50
-        description:
-          type: string
-          maxLength: 10000
-        is_active: &id003
-          type: boolean
-      required:
-      - name
-      - is_active
-    Membership:
-      type: object
-      additionalProperties: false
-      properties:
-        user_id: *id001
-        position_id: *id001
-      required:
-      - user_id
-      - position_id
     ProgramStep:
       type: object
       additionalProperties: false
@@ -1012,7 +326,7 @@ components:
           maxLength: 200
         course_id: &id002
           anyOf:
-          - *id001
+          - {type: string, format: uuid}
           - type: 'null'
         exam_id: *id002
         offset_days:
@@ -1027,8 +341,7 @@ components:
       - title
       - offset_days
       - due_days
-      description: Exactly one of course_id or exam_id must be non-null. IDs pin exact
-        content versions.
+      description: Exactly one of course_id or exam_id must be non-null.
     Program:
       type: object
       additionalProperties: false
@@ -1055,12 +368,13 @@ components:
             minimum: 1
             maximum: 3650
           - type: 'null'
-        is_active: *id003
-        position_ids:
+        is_active: {type: boolean}
+        position_names:
           type: array
           maxItems: 100
           uniqueItems: true
-          items: *id001
+          items: {type: string, maxLength: 50}
+          description: Employee job titles from profile cards. An empty array selects all positions. Omitting on update preserves the audience.
         steps:
           type: array
           minItems: 1
@@ -1073,111 +387,11 @@ components:
       - base_date
       - is_active
       - steps
-    Competency:
-      type: object
-      additionalProperties: false
-      properties:
-        title:
-          type: string
-          minLength: 1
-          maxLength: 200
-        subdivision_id: *id002
-        position_id: *id001
-        course_id: *id002
-        exam_id: *id002
-        practice_template_id: *id002
-        validity_days:
-          anyOf:
-          - type: integer
-            minimum: 1
-            maximum: 3650
-          - type: 'null'
-        is_active: *id003
-      required:
-      - title
-      - position_id
-      - is_active
-      description: At least one course, exam or practical template is required. Validity
-        uses the oldest required evidence.
-    RubricStep:
-      type: object
-      additionalProperties: false
-      properties:
-        id:
-          type: string
-          minLength: 1
-          maxLength: 80
-        text:
-          type: string
-          minLength: 1
-          maxLength: 500
-        required: *id003
-      required:
-      - id
-      - text
-      - required
-    Template:
-      type: object
-      additionalProperties: false
-      properties:
-        title:
-          type: string
-          minLength: 1
-          maxLength: 200
-        subdivision_id: *id002
-        is_active: *id003
-        steps:
-          type: array
-          minItems: 1
-          maxItems: 100
-          items:
-            $ref: '#/components/schemas/RubricStep'
-      required:
-      - title
-      - is_active
-      - steps
-    PracticeAssignment:
-      type: object
-      additionalProperties: false
-      properties:
-        template_id: *id001
-        user_id: *id001
-        mentor_id: *id001
-        competency_id: *id002
-        due_at:
-          anyOf:
-          - type: string
-            format: date-time
-          - type: 'null'
-      required:
-      - template_id
-      - user_id
-      - mentor_id
-    Assessment:
-      type: object
-      additionalProperties: false
-      properties:
-        outcome:
-          enum:
-          - passed
-          - failed
-        checklist:
-          type: object
-          additionalProperties: *id003
-        notes:
-          type: string
-          maxLength: 10000
-      required:
-      - outcome
-      - checklist
-      description: Only the assigned mentor can submit once. Every rubric criterion
-        requires a boolean. Passing requires all required criteria true. Self-approval
-        is forbidden.
     EnrollmentRequest:
       type: object
       additionalProperties: false
       properties:
-        user_id: *id001
+        user_id: {type: string, format: uuid}
       required:
       - user_id
     List:

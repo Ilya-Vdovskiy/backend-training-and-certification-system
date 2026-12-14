@@ -23,8 +23,8 @@ func TestValidHTTPSURL(t *testing.T) {
 		{"https://cdn.example.com:70000/media/lesson.mp4", false},
 	}
 	for _, test := range tests {
-		if got := validHTTPSURL(test.url); got != test.want {
-			t.Errorf("validHTTPSURL(%q) = %v, want %v", test.url, got, test.want)
+		if got := ValidHTTPSURL(test.url); got != test.want {
+			t.Errorf("ValidHTTPSURL(%q) = %v, want %v", test.url, got, test.want)
 		}
 	}
 }

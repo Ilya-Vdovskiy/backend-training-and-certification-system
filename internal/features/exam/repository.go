@@ -3,9 +3,11 @@ package exam
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/learning"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
 	"github.com/google/uuid"
 )
@@ -25,7 +27,7 @@ func (h *Handler) load(ctx context.Context, p coreauth.Principal, id uuid.UUID) 
 		return e, resourcescope.ErrForbidden
 	}
 	e.Questions = []Question{}
-	rows, err := h.db.Query(ctx, `SELECT id,type::text,question_text,explanation,position,points FROM lmsapp.questions WHERE organization_id=$1 AND exam_id=$2 ORDER BY position`, org, id)
+	rows, err := h.db.Query(ctx, `SELECT id,type::text,question_text,explanation,position,points FROM lmsapp.active_questions WHERE organization_id=$1 AND exam_id=$2 ORDER BY position`, org, id)
 	if err != nil {
 		return e, err
 	}
@@ -45,7 +47,7 @@ func (h *Handler) load(ctx context.Context, p coreauth.Principal, id uuid.UUID) 
 	}
 	for i := range e.Questions {
 		e.Questions[i].Options = []Option{}
-		os, ex := h.db.Query(ctx, `SELECT id,option_text,position,is_correct FROM lmsapp.question_options WHERE organization_id=$1 AND question_id=$2 ORDER BY position`, org, e.Questions[i].ID)
+		os, ex := h.db.Query(ctx, `SELECT id,option_text,position,is_correct FROM lmsapp.active_question_options WHERE organization_id=$1 AND question_id=$2 ORDER BY position`, org, e.Questions[i].ID)
 		if ex != nil {
 			return e, ex
 		}
@@ -115,9 +117,6 @@ func (h *Handler) save(ctx context.Context, p coreauth.Principal, id uuid.UUID, 
 			return Exam{}, fmt.Errorf("exam scope must match course scope: %w", errInvalid)
 		}
 		input.SubdivisionIDs = courseIDs
-		if courseStatus == "published" {
-			return Exam{}, fmt.Errorf("published course tests are immutable; create a course revision: %w", errConflict)
-		}
 	}
 	if create && input.CourseID == nil && input.SubdivisionIDs == nil {
 		if p.Role == "admin" {
@@ -158,28 +157,8 @@ func (h *Handler) save(ctx context.Context, p coreauth.Principal, id uuid.UUID, 
 		if !sameCourse(currentCourse, input.CourseID) {
 			return Exam{}, fmt.Errorf("exam course cannot be changed: %w", errConflict)
 		}
-		var attempts bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.exam_attempts WHERE organization_id=$1 AND exam_id=$2) OR EXISTS(SELECT 1 FROM lmsapp.course_assignments WHERE organization_id=$1 AND exam_id=$2 AND status<>'cancelled')`, org, id).Scan(&attempts)
-		if err != nil {
-			return Exam{}, err
-		}
-		if attempts {
-			return Exam{}, fmt.Errorf("exam has attempts and cannot be rewritten: %w", errConflict)
-		}
-		if courseStatus == "published" {
-			var assignments bool
-			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.course_assignments WHERE organization_id=$1 AND course_id=$2) OR EXISTS(SELECT 1 FROM lmsapp.user_course_progress WHERE organization_id=$1 AND course_id=$2)`, org, input.CourseID).Scan(&assignments)
-			if err != nil {
-				return Exam{}, err
-			}
-			if assignments {
-				return Exam{}, fmt.Errorf("published exam is assigned: %w", errConflict)
-			}
-		}
+
 		_, err = tx.Exec(ctx, `UPDATE lmsapp.exams SET title=$3,description=$4,passing_score_percent=$5,max_attempts=$6,time_limit_minutes=$7,shuffle_questions=$8,shuffle_options=$9 WHERE organization_id=$1 AND id=$2`, org, id, input.Title, input.Description, input.PassingScorePercent, input.MaxAttempts, input.TimeLimitMinutes, input.ShuffleQuestions, input.ShuffleOptions)
-		if err == nil {
-			_, err = tx.Exec(ctx, `DELETE FROM lmsapp.questions WHERE organization_id=$1 AND exam_id=$2`, org, id)
-		}
 	}
 	if err != nil {
 		return Exam{}, err
@@ -187,17 +166,62 @@ func (h *Handler) save(ctx context.Context, p coreauth.Principal, id uuid.UUID, 
 	if err = resourcescope.Replace(ctx, tx, org, id, input.SubdivisionIDs, "exam_subdivisions", "exam_id"); err != nil {
 		return Exam{}, err
 	}
+	questions := []uuid.UUID{}
+	if err = tx.QueryRow(ctx, `WITH previous AS(
+		UPDATE lmsapp.questions SET position=NULL WHERE organization_id=$1 AND exam_id=$2 AND position IS NOT NULL RETURNING id
+	) SELECT ARRAY(SELECT id FROM previous)`, org, id).Scan(&questions); err != nil {
+		return Exam{}, err
+	}
 	for _, q := range input.Questions {
-		var qid uuid.UUID
-		err = tx.QueryRow(ctx, `INSERT INTO lmsapp.questions(organization_id,exam_id,type,question_text,explanation,position,points) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`, org, id, q.Type, strings.TrimSpace(q.Text), q.Explanation, q.Position, q.Points).Scan(&qid)
+		qid := q.ID
+		if qid == uuid.Nil {
+			err = tx.QueryRow(ctx, `INSERT INTO lmsapp.questions(organization_id,exam_id,type,question_text,explanation,position,points) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`, org, id, q.Type, strings.TrimSpace(q.Text), q.Explanation, q.Position, q.Points).Scan(&qid)
+		} else if !slices.Contains(questions, qid) {
+			return Exam{}, fmt.Errorf("question does not belong to this exam: %w", errInvalid)
+		} else {
+			_, err = tx.Exec(ctx, `UPDATE lmsapp.questions SET type=$3,question_text=$4,explanation=$5,position=$6,points=$7 WHERE organization_id=$1 AND id=$2`, org, qid, q.Type, strings.TrimSpace(q.Text), q.Explanation, q.Position, q.Points)
+		}
 		if err != nil {
 			return Exam{}, err
 		}
+		options := []uuid.UUID{}
+		if err = tx.QueryRow(ctx, `WITH previous AS(
+			UPDATE lmsapp.question_options SET position=NULL WHERE organization_id=$1 AND question_id=$2 AND position IS NOT NULL RETURNING id
+		) SELECT ARRAY(SELECT id FROM previous)`, org, qid).Scan(&options); err != nil {
+			return Exam{}, err
+		}
 		for _, o := range q.Options {
-			_, err = tx.Exec(ctx, `INSERT INTO lmsapp.question_options(organization_id,question_id,option_text,position,is_correct) VALUES($1,$2,$3,$4,$5)`, org, qid, strings.TrimSpace(o.Text), o.Position, o.IsCorrect)
+			if o.ID == uuid.Nil {
+				_, err = tx.Exec(ctx, `INSERT INTO lmsapp.question_options(organization_id,question_id,option_text,position,is_correct) VALUES($1,$2,$3,$4,$5)`, org, qid, strings.TrimSpace(o.Text), o.Position, o.IsCorrect)
+			} else if !slices.Contains(options, o.ID) {
+				return Exam{}, fmt.Errorf("option does not belong to this question: %w", errInvalid)
+			} else {
+				_, err = tx.Exec(ctx, `UPDATE lmsapp.question_options SET option_text=$3,position=$4,is_correct=$5 WHERE organization_id=$1 AND id=$2`, org, o.ID, strings.TrimSpace(o.Text), o.Position, o.IsCorrect)
+			}
 			if err != nil {
 				return Exam{}, err
 			}
+		}
+	}
+	if !create {
+		// In-progress attempt snapshots keep IDs needed by later answer writes.
+		// An exam that has never been attempted has no such references.
+		if _, err = tx.Exec(ctx, `
+			DELETE FROM lmsapp.question_options o USING lmsapp.questions q
+			WHERE o.organization_id=$1 AND q.organization_id=o.organization_id AND q.id=o.question_id
+				AND q.exam_id=$2 AND o.position IS NULL
+				AND NOT EXISTS(SELECT 1 FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.exam_id=$2)`, org, id); err != nil {
+			return Exam{}, err
+		}
+		if _, err = tx.Exec(ctx, `
+			DELETE FROM lmsapp.questions q WHERE q.organization_id=$1 AND q.exam_id=$2 AND q.position IS NULL
+				AND NOT EXISTS(SELECT 1 FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.exam_id=$2)`, org, id); err != nil {
+			return Exam{}, err
+		}
+	}
+	if create && input.CourseID != nil && courseStatus == "published" {
+		if err = learning.RefreshEditedCourse(ctx, tx, org, *input.CourseID); err != nil {
+			return Exam{}, err
 		}
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -241,8 +265,8 @@ func (h *Handler) changeActive(ctx context.Context, p coreauth.Principal, id uui
 		if err = tx.QueryRow(ctx, `SELECT status::text FROM lmsapp.courses WHERE organization_id=$1 AND id=$2 FOR UPDATE`, org, courseID).Scan(&status); err != nil {
 			return Exam{}, err
 		}
-		if status != "draft" {
-			return Exam{}, fmt.Errorf("published course tests are immutable; create a course revision: %w", errConflict)
+		if status == "archived" {
+			return Exam{}, fmt.Errorf("course is archived: %w", errConflict)
 		}
 	}
 	if !active {
@@ -257,20 +281,8 @@ func (h *Handler) changeActive(ctx context.Context, p coreauth.Principal, id uui
 	if _, err = tx.Exec(ctx, `UPDATE lmsapp.exams SET is_active=$3 WHERE organization_id=$1 AND id=$2`, org, id, active); err != nil {
 		return Exam{}, err
 	}
-	// Restoring a previously inactive linked test adds a required course unit.
-	// Recompute existing learners rather than leaving completed/100% stale.
 	if courseID != nil {
-		if _, err = tx.Exec(ctx, `WITH units AS(
-   SELECT p.id,p.user_id,p.status::text AS old_status,
-   (SELECT count(*) FROM lmsapp.lesson_blocks b JOIN lmsapp.course_modules m ON m.id=b.course_module_id AND m.organization_id=$1 WHERE b.organization_id=$1 AND m.course_id=$2)+(SELECT count(*) FROM lmsapp.exams e WHERE e.organization_id=$1 AND e.course_id=$2 AND e.is_active) AS total,
-   (SELECT count(*) FROM lmsapp.user_course_progress done WHERE done.organization_id=$1 AND done.user_id=p.user_id AND done.course_id=$2 AND done.lesson_block_id IS NOT NULL AND done.status='completed')+(SELECT count(*) FROM lmsapp.exams e WHERE e.organization_id=$1 AND e.course_id=$2 AND e.is_active AND EXISTS(SELECT 1 FROM lmsapp.exam_attempts a WHERE a.organization_id=$1 AND a.user_id=p.user_id AND a.exam_id=e.id AND a.status='passed')) AS done
-   FROM lmsapp.user_course_progress p WHERE p.organization_id=$1 AND p.course_id=$2 AND p.module_id IS NULL AND p.lesson_block_id IS NULL
-  ) UPDATE lmsapp.user_course_progress p SET status=CASE WHEN u.total>0 AND u.done>=u.total THEN 'completed'::lmsapp.progress_status WHEN u.old_status='not_started' AND u.done=0 THEN 'not_started'::lmsapp.progress_status ELSE 'in_progress'::lmsapp.progress_status END,
-   progress_percent=CASE WHEN u.total>0 AND u.done>=u.total THEN 100 WHEN u.old_status='not_started' AND u.done=0 THEN 0 ELSE greatest(1,least(99,u.done*100/greatest(u.total,1)))::integer END,
-   completed_at=CASE WHEN u.total>0 AND u.done>=u.total THEN COALESCE(p.completed_at,NOW()) END FROM units u WHERE p.id=u.id`, org, courseID); err != nil {
-			return Exam{}, err
-		}
-		if _, err = tx.Exec(ctx, `UPDATE lmsapp.course_assignments a SET status=CASE WHEN p.status='completed' THEN 'completed'::lmsapp.assignment_status ELSE 'in_progress'::lmsapp.assignment_status END,completed_at=p.completed_at FROM lmsapp.user_course_progress p WHERE a.organization_id=$1 AND a.course_id=$2 AND a.user_id=p.user_id AND p.organization_id=a.organization_id AND p.course_id=a.course_id AND p.module_id IS NULL AND p.lesson_block_id IS NULL AND a.status<>'cancelled' AND p.status<>'not_started'`, org, courseID); err != nil {
+		if err = learning.RefreshEditedCourse(ctx, tx, org, *courseID); err != nil {
 			return Exam{}, err
 		}
 	}

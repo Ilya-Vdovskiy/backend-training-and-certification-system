@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	lessoncontent "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/course"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
 
 	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
@@ -22,12 +23,11 @@ var errConflict = errors.New("resource conflict")
 var errInvalid = errors.New("invalid input")
 
 type Collection struct {
-	PublishedVersion int         `json:"published_version"`
-	ID               uuid.UUID   `json:"id"`
-	Title            string      `json:"title"`
-	Subtitle         *string     `json:"subtitle,omitempty"`
-	IsActive         bool        `json:"is_active"`
-	SubdivisionIDs   []uuid.UUID `json:"subdivision_ids"`
+	ID             uuid.UUID   `json:"id"`
+	Title          string      `json:"title"`
+	Subtitle       *string     `json:"subtitle,omitempty"`
+	IsActive       bool        `json:"is_active"`
+	SubdivisionIDs []uuid.UUID `json:"subdivision_ids"`
 }
 type CollectionInput struct {
 	Title          string      `json:"title"`
@@ -90,6 +90,17 @@ func (v ItemInput) Validate() error {
 		if len(x) == 0 {
 			return fmt.Errorf("content must be nonempty: %w", errInvalid)
 		}
+		if _, present := x["blocks"]; present {
+			var content struct {
+				Blocks []lessoncontent.Block `json:"blocks"`
+			}
+			if err := json.Unmarshal(v.Content, &content); err != nil || len(content.Blocks) == 0 {
+				return fmt.Errorf("at least one content block is required: %w", errInvalid)
+			}
+			if err := lessoncontent.ValidateBlocks(content.Blocks); err != nil {
+				return fmt.Errorf("%v: %w", err, errInvalid)
+			}
+		}
 	case []any:
 		if len(x) == 0 {
 			return fmt.Errorf("content must be nonempty: %w", errInvalid)
@@ -110,9 +121,6 @@ func (h *Handler) Routes() []server.Route {
 		{Method: http.MethodGet, Path: "/admin/collections", Handler: h.listCollections},
 		{Method: http.MethodPost, Path: "/admin/collections", Handler: h.createCollection},
 		{Method: http.MethodGet, Path: "/admin/collections/{id}", Handler: h.getCollection},
-		{Method: http.MethodPost, Path: "/admin/collections/{id}/publish", Handler: h.publishCollection},
-		{Method: http.MethodGet, Path: "/admin/collections/{id}/versions", Handler: h.collectionVersions},
-		{Method: http.MethodGet, Path: "/admin/collections/{id}/acknowledgments", Handler: h.acknowledgments},
 		{Method: http.MethodPut, Path: "/admin/collections/{id}", Handler: h.updateCollection},
 		{Method: http.MethodDelete, Path: "/admin/collections/{id}", Handler: h.archiveCollection},
 		{Method: http.MethodPost, Path: "/admin/collections/{id}/archive", Handler: h.archiveCollection},

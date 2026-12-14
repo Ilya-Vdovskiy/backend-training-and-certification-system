@@ -3,10 +3,11 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { type Row } from "../api";
 import MarkdownView from "./MarkdownView.vue";
 import ContentPreview from "./ContentPreview.vue";
-import MediaPreview from "./MediaPreview.vue";
+import MaterialContent from "./MaterialContent.vue";
 const props = defineProps<{
-  kind: "course" | "collection" | "exam";
+  kind: "course" | "collection" | "material" | "exam";
   value: Row;
+  unsaved?: boolean;
 }>();
 const emit = defineEmits<{ close: [] }>();
 const dialog = ref<HTMLElement | null>(null),
@@ -17,7 +18,7 @@ const name = computed(() =>
     ? "Просмотр курса"
     : props.kind === "exam"
       ? "Просмотр теста"
-      : "Просмотр коллекции",
+      : props.kind === "material" ? "Просмотр материала" : "Просмотр коллекции",
 );
 let previousFocus: HTMLElement | null = null,
   previousOverflow = "";
@@ -99,8 +100,8 @@ onUnmounted(() => {
         <header class="learning-preview-head">
           <div>
             <h2>{{ name }}</h2>
-            <span class="muted small"
-              >Текущая версия, включая несохранённые изменения</span
+            <span v-if="unsaved" class="muted small"
+              >Включает несохранённые изменения</span
             >
           </div>
           <button
@@ -115,16 +116,16 @@ onUnmounted(() => {
         <article>
           <h1>
             {{
-              value.title ||
+              value.title || value.name ||
               (kind === "course"
                 ? "Новый курс"
                 : kind === "exam"
                   ? "Новый тест"
-                  : "Новая коллекция")
+                  : kind === "material" ? "Новый материал" : "Новая коллекция")
             }}
           </h1>
           <MarkdownView
-            v-if="value.description || value.subtitle"
+            v-if="kind !== 'material' && (value.description || value.subtitle)"
             :source="value.description || value.subtitle"
           />
           <template v-if="kind === 'course'"
@@ -157,42 +158,13 @@ onUnmounted(() => {
               class="preview-section"
             >
               <h2>{{ item.name || "Новый материал" }}</h2>
-              <MarkdownView
-                v-if="item.description"
-                :source="item.description"
-              /><MarkdownView
-                v-if="item.instructions"
-                :source="item.instructions"
-              /><MarkdownView
-                v-if="item.content?.text"
-                :source="item.content.text"
-              />
-              <ol
-                v-if="
-                  item.content?.steps?.filter((step: unknown) => Boolean(step))
-                    .length
-                "
-              >
-                <li v-for="(step, si) in item.content.steps" :key="si">
-                  <MarkdownView
-                    :source="typeof step === 'string' ? step : step.text || ''"
-                  />
-                </li>
-              </ol>
-              <MediaPreview
-                v-for="(attachment, ai) in item.content?.attachments || []"
-                :key="attachment.media_asset_id || ai"
-                :asset-id="attachment.media_asset_id || attachment.id"
-                :url="attachment.url"
-                :kind="attachment.kind || 'file'"
-                :title="attachment.title || 'Файл'"
-                :caption="attachment.caption"
-              />
+              <MaterialContent :item="item" />
             </section>
             <p v-if="!value.items?.length" class="muted">
               Материалы пока не добавлены.
             </p></template
           >
+          <MaterialContent v-else-if="kind === 'material'" :item="value" />
           <template v-else
             ><p class="muted small">
               Проходной балл: {{ value.passing_score_percent || 0 }}%<span

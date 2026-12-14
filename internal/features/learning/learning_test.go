@@ -1,7 +1,9 @@
 package learning
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +19,15 @@ func testSnapshot() examSnapshot {
 	return examSnapshot{Title: "Safety", PassingScorePercent: 70, MaxPoints: 7, Questions: []questionSnapshot{{ID: uuid.New(), Type: "single_choice", Text: "Single", Points: 2, Explanation: stringPointer("SECRET EXPLANATION"), Options: []optionSnapshot{{ID: a, Text: "A", Correct: true}, {ID: b, Text: "B"}}}, {ID: uuid.New(), Type: "multiple_choice", Text: "Multiple", Points: 3, Options: []optionSnapshot{{ID: c, Text: "C", Correct: true}, {ID: d, Text: "D", Correct: true}}}, {ID: uuid.New(), Type: "free_text", Text: "Explain", Points: 2, Options: []optionSnapshot{}}}}
 }
 func stringPointer(v string) *string { return &v }
+
+func TestCancelledEmployeeRequestDoesNotReportServerError(t *testing.T) {
+	w := httptest.NewRecorder()
+	respond(w, fmt.Errorf("load learning: %w", context.Canceled))
+	if w.Code != statusClientClosedRequest {
+		t.Fatalf("cancelled request returned %d, want %d", w.Code, statusClientClosedRequest)
+	}
+}
+
 func TestEmployeeRoutesRejectAdministrativeSessions(t *testing.T) {
 	h := New(nil)
 	for _, route := range h.Routes() {

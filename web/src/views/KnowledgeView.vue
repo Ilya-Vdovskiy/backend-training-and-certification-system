@@ -103,11 +103,7 @@ function changePage(direction: number) {
               item.title
             }}</RouterLink>
             <div class="row-subtitle">
-              {{
-                item.published_version
-                  ? `Версия ${item.published_version} · `
-                  : "Черновик · "
-              }}{{ item.subtitle || "Без подзаголовка"
+              {{ item.subtitle || "Без подзаголовка"
               }}<span
                 v-if="!canEditResource(item.subdivision_ids)"
                 class="readonly-caption"

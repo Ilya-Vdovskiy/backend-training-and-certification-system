@@ -69,6 +69,9 @@ func TestBrowserLoginSetsHttpOnlySessionAndLogoutClearsIt(t *testing.T) {
 	if sessionCookie == nil || !sessionCookie.HttpOnly || sessionCookie.SameSite != http.SameSiteLaxMode || sessionCookie.Value == "" {
 		t.Fatal("browser session cookie missing required properties")
 	}
+	if sessionCookie.MaxAge != 2592000 || body["expires_in"] != float64(sessionCookie.MaxAge) {
+		t.Fatal("browser session must persist for 30 days")
+	}
 	if _, err := h.VerifyToken(context.Background(), sessionCookie.Value); err != nil {
 		t.Fatalf("session cookie did not contain a valid session: %v", err)
 	}
@@ -115,7 +118,7 @@ func TestBrowserLoginSetsHttpOnlySessionAndLogoutClearsIt(t *testing.T) {
 	if w.Code != http.StatusOK || len(w.Result().Cookies()) != 0 {
 		t.Fatal("legacy API login did not retain bearer-only behavior")
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["access_token"] == nil {
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["access_token"] == nil || body["expires_in"] != float64(time.Hour.Seconds()) {
 		t.Fatal("legacy API login did not return a bearer token")
 	}
 }

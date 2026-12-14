@@ -36,7 +36,7 @@ type Profile struct {
 
 func loadProfile(ctx context.Context, q queryer, p coreauth.Principal) (Profile, error) {
 	var v Profile
-	err := q.QueryRow(ctx, accessCTE+` SELECT u.id,u.organization_id,o.name,u.subdivision_id,s.name,u.first_name,u.last_name,u.middle_name,u.position,u.email,u.avatar_url,u.phone_number,u.telegram,u.whatsapp,u.vk,u.hired_at::text,u.status::text FROM me JOIN lmsapp.users u ON u.id=me.id JOIN lmsapp.organizations o ON o.id=u.organization_id JOIN lmsapp.subdivisions s ON s.id=u.subdivision_id AND s.organization_id=u.organization_id`, p.OrganizationID, p.UserID).Scan(&v.ID, &v.OrganizationID, &v.OrganizationName, &v.SubdivisionID, &v.SubdivisionName, &v.FirstName, &v.LastName, &v.MiddleName, &v.Position, &v.Email, &v.AvatarURL, &v.PhoneNumber, &v.Telegram, &v.Whatsapp, &v.VK, &v.HiredAt, &v.Status)
+	err := q.QueryRow(ctx, accessCTE+` SELECT u.id,u.organization_id,o.name,u.subdivision_id,s.name,u.first_name,u.last_name,u.middle_name,u.position,COALESCE(u.email,''),u.avatar_url,u.phone_number,u.telegram,u.whatsapp,u.vk,u.hired_at::text,u.status::text FROM me JOIN lmsapp.users u ON u.id=me.id JOIN lmsapp.organizations o ON o.id=u.organization_id JOIN lmsapp.subdivisions s ON s.id=u.subdivision_id AND s.organization_id=u.organization_id`, p.OrganizationID, p.UserID).Scan(&v.ID, &v.OrganizationID, &v.OrganizationName, &v.SubdivisionID, &v.SubdivisionName, &v.FirstName, &v.LastName, &v.MiddleName, &v.Position, &v.Email, &v.AvatarURL, &v.PhoneNumber, &v.Telegram, &v.Whatsapp, &v.VK, &v.HiredAt, &v.Status)
 	return v, err
 }
 func (h *Handler) profile(w http.ResponseWriter, r *http.Request) {

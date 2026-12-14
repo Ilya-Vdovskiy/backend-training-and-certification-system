@@ -1,4 +1,4 @@
-import { request, query, type Row } from "../api";
+import { request, query, session, type Row } from "../api";
 export type Page<T = Row> = {
   items: T[];
   total: number;
@@ -13,6 +13,7 @@ export function date(value?: string | null, withTime = false) {
     day: "numeric",
     month: "short",
     year: "numeric",
+    timeZone: /^\d{4}-\d{2}-\d{2}$/.test(value) ? "UTC" : session.user?.timezone || "UTC",
     ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}),
   }).format(parsed);
 }
@@ -65,7 +66,7 @@ export function overdue(value?: string | null) {
   return Boolean(value) && new Date(value!).getTime() < Date.now();
 }
 export function dueLabel(value?: string | null) {
-  return value ? `До ${date(value)}` : "Без срока";
+  return value ? `До ${date(value, true)}` : "Без срока";
 }
 export async function getPage(
   path: string,
@@ -76,17 +77,4 @@ export async function getPage(
 }
 export function attemptResultPath(value: Row) {
   return `/learn/results/${value.id || value.attempt_id}`;
-}
-export function notificationPath(item: Row) {
-  if (item.content_type === "attempt")
-    return item.resource_id
-      ? `/learn/results/${item.resource_id}`
-      : "/learn/results";
-  if (item.content_type === "exam")
-    return item.resource_id
-      ? `/learn/exams/${item.resource_id}`
-      : "/learn/exams";
-  return item.resource_id
-    ? `/learn/courses/${item.resource_id}`
-    : "/learn/courses";
 }

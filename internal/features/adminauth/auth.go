@@ -17,6 +17,7 @@ import (
 	"time"
 
 	core_auth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/maintenance"
 	core_http_server "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/transport/http/server"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/adminapi"
 	core_postgres_pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool"
@@ -25,6 +26,8 @@ import (
 )
 
 var ErrUnauthorized = errors.New("unauthorized")
+
+const browserSessionTTL = 30 * 24 * time.Hour
 
 // Training employees need the learning portal. Other non-active account states
 // cannot sign in; an archived department also revokes its employees immediately.
@@ -150,6 +153,7 @@ func (h *Handler) Routes() []core_http_server.Route {
 		{Method: http.MethodPost, Path: "/auth/login", Handler: h.Login},
 		{Method: http.MethodGet, Path: "/auth/me", Handler: h.Me},
 		{Method: http.MethodPost, Path: "/auth/change-password", Handler: h.ChangePassword},
+		{Method: http.MethodPost, Path: "/auth/change-login", Handler: h.ChangeLogin},
 		{Method: http.MethodPost, Path: "/auth/logout", Handler: h.Logout},
 		{Method: http.MethodGet, Path: "/auth/sessions", Handler: h.Sessions},
 		{Method: http.MethodDelete, Path: "/auth/sessions/{id}", Handler: h.RevokeSession},
@@ -196,7 +200,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		WHERE lower(a.login)=lower($1) AND `+eligibleUser+` AND (u.role='super_admin' OR (v.is_active=true AND v.archived_at IS NULL))`, body.Login).
 		Scan(&id, &role, &hash, &revision)
 	if err != nil && !errors.Is(err, core_postgres_pool.ErrNoRows) {
-		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
+		loginStorageUnavailable(w, r, "lookup_user", err)
 		return
 	}
 	checkHash := []byte(hash)
@@ -208,17 +212,22 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		adminapi.Error(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
-	expires := time.Now().Add(h.ttl)
+	browser := h.CheckCSRF(r)
+	ttl := h.ttl
+	if browser {
+		ttl = browserSessionTTL
+	}
+	expires := time.Now().Add(ttl)
 	token, err := h.issueSession(ctx, r, claims{Subject: id, Expires: expires.Unix(), PasswordDigest: passwordDigest(hash), Role: role, Revision: revision})
 	if err != nil {
-		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
+		loginStorageUnavailable(w, r, "issue_session", err)
 		return
 	}
 	succeeded = true
-	if h.CheckCSRF(r) {
-		h.setCookie(w, SessionCookie, token, h.ttl)
+	if browser {
+		h.setCookie(w, SessionCookie, token, ttl)
 		h.clearCookie(w, PlatformCookie)
-		adminapi.JSON(w, http.StatusOK, map[string]any{"expires_in": int64(h.ttl.Seconds())})
+		adminapi.JSON(w, http.StatusOK, map[string]any{"expires_in": int64(ttl.Seconds())})
 		return
 	}
 	adminapi.JSON(w, http.StatusOK, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": int64(h.ttl.Seconds())})
@@ -264,10 +273,13 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	var id, orgID uuid.UUID
 	var subdivisionID *uuid.UUID
-	var first, last, role, status, email, organizationName string
-	err := h.pool.QueryRow(ctx, `SELECT u.id, u.organization_id, u.subdivision_id, u.first_name, u.last_name, u.role::text, u.status::text, u.email, o.name
-		FROM lmsapp.users u JOIN lmsapp.organizations o ON o.id=u.organization_id WHERE u.id=$1 AND u.organization_id=$2 AND `+eligibleUser, p.UserID, p.OrganizationID).
-		Scan(&id, &orgID, &subdivisionID, &first, &last, &role, &status, &email, &organizationName)
+	var first, last, role, status, email, organizationName, timezone, login string
+	err := h.pool.QueryRow(ctx, `SELECT u.id, u.organization_id, u.subdivision_id, u.first_name, u.last_name, u.role::text, u.status::text, COALESCE(u.email,''), o.name, COALESCE(s.timezone,'UTC'), a.login
+		FROM lmsapp.users u JOIN lmsapp.organizations o ON o.id=u.organization_id
+		JOIN lmsapp.auth_details a ON a.user_id=u.id
+		LEFT JOIN lmsapp.organization_settings s ON s.organization_id=o.id
+		WHERE u.id=$1 AND u.organization_id=$2 AND `+eligibleUser, p.UserID, p.OrganizationID).
+		Scan(&id, &orgID, &subdivisionID, &first, &last, &role, &status, &email, &organizationName, &timezone, &login)
 	if errors.Is(err, core_postgres_pool.ErrNoRows) {
 		adminapi.Error(w, http.StatusUnauthorized, "unauthorized")
 		return
@@ -280,7 +292,7 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	if scope == nil {
 		scope = []uuid.UUID{}
 	}
-	body := map[string]any{"id": id, "organization_id": orgID, "organization_name": organizationName, "subdivision_id": subdivisionID, "subdivision_ids": scope, "first_name": first, "last_name": last, "role": role, "status": status, "email": email, "must_change_password": p.MustChangePassword, "session_id": p.SessionID}
+	body := map[string]any{"id": id, "organization_id": orgID, "organization_name": organizationName, "subdivision_id": subdivisionID, "subdivision_ids": scope, "first_name": first, "last_name": last, "role": role, "status": status, "email": email, "login": login, "timezone": timezone, "must_change_password": p.MustChangePassword, "session_id": p.SessionID}
 	if p.ActorID != uuid.Nil {
 		var actorFirst, actorLast string
 		if err := h.pool.QueryRow(ctx, `SELECT first_name,last_name FROM lmsapp.users WHERE id=$1 AND role='super_admin' AND status='active'`, p.ActorID).Scan(&actorFirst, &actorLast); err != nil {
@@ -384,7 +396,8 @@ func (h *Handler) VerifyToken(ctx context.Context, token string) (core_auth.Prin
 		return core_auth.Principal{}, ErrUnauthorized
 	}
 	var c claims
-	if json.Unmarshal(b, &c) != nil || c.Subject == uuid.Nil || c.Session == uuid.Nil || c.Expires <= time.Now().Unix() || c.Expires > time.Now().Add(24*time.Hour).Unix() {
+	now := time.Now()
+	if json.Unmarshal(b, &c) != nil || c.Subject == uuid.Nil || c.Session == uuid.Nil || c.Expires <= now.Unix() || c.Expires > now.Add(browserSessionTTL).Unix() {
 		return core_auth.Principal{}, ErrUnauthorized
 	}
 	ctx, cancel := context.WithTimeout(ctx, h.pool.OpTimeout())
@@ -397,19 +410,17 @@ func (h *Handler) VerifyToken(ctx context.Context, token string) (core_auth.Prin
 		JOIN lmsapp.organizations v ON v.id=u.organization_id
 		WHERE u.id=$1 AND `+eligibleUser+` AND (u.role='super_admin' OR (v.is_active=true AND v.archived_at IS NULL))`, c.Subject).
 		Scan(&orgID, &role, &hash, &revision)
-	if err != nil || !core_auth.CanAuthenticate(role) || role != c.Role || revision != c.Revision || !hmac.Equal([]byte(c.PasswordDigest), []byte(passwordDigest(hash))) {
+	if err != nil {
+		return core_auth.Principal{}, verifyStorageError(err)
+	}
+	if !core_auth.CanAuthenticate(role) || role != c.Role || revision != c.Revision || !hmac.Equal([]byte(c.PasswordDigest), []byte(passwordDigest(hash))) {
 		return core_auth.Principal{}, ErrUnauthorized
 	}
-	var mustChange bool
-	var actorSession *uuid.UUID
-	err = h.pool.QueryRow(ctx, `WITH valid_session AS MATERIALIZED (
- SELECT s.id,a.must_change_password,s.actor_session_id FROM lmsapp.user_sessions s JOIN lmsapp.auth_details a ON a.user_id=s.user_id
- WHERE s.id=$1 AND s.user_id=$2 AND s.token_hash=$3 AND s.security_revision=$4 AND s.revoked_at IS NULL AND s.expires_at>now()
- ), touched AS (
- UPDATE lmsapp.user_sessions s SET last_seen_at=now() FROM valid_session v
- WHERE s.id=v.id AND s.revoked_at IS NULL AND s.last_seen_at<now()-interval '1 minute' RETURNING s.id
- ) SELECT must_change_password,actor_session_id FROM valid_session`, c.Session, c.Subject, tokenHash(token), c.Revision).Scan(&mustChange, &actorSession)
-	if err != nil || c.Actor == uuid.Nil && actorSession != nil || c.Actor != uuid.Nil && (actorSession == nil || *actorSession != c.ActorSession) {
+	mustChange, actorSession, err := h.verifySession(ctx, c, token)
+	if err != nil {
+		return core_auth.Principal{}, verifyStorageError(err)
+	}
+	if c.Actor == uuid.Nil && actorSession != nil || c.Actor != uuid.Nil && (actorSession == nil || *actorSession != c.ActorSession) {
 		return core_auth.Principal{}, ErrUnauthorized
 	}
 	p := core_auth.Principal{SessionID: c.Session, ActorSessionID: c.ActorSession, MustChangePassword: mustChange, UserID: c.Subject, OrganizationID: orgID, Role: role, ActorID: c.Actor}
@@ -418,21 +429,53 @@ func (h *Handler) VerifyToken(ctx context.Context, token string) (core_auth.Prin
 		var actorRole, actorHash string
 		var actorRevision int64
 		err := h.pool.QueryRow(ctx, `SELECT u.organization_id,u.role::text,a.password_hash,u.security_revision FROM lmsapp.users u JOIN lmsapp.auth_details a ON a.user_id=u.id JOIN lmsapp.user_sessions ss ON ss.user_id=u.id AND ss.id=$2 AND ss.revoked_at IS NULL AND ss.expires_at>now() AND ss.security_revision=u.security_revision AND ss.actor_session_id IS NULL WHERE u.id=$1 AND u.status='active' AND u.archived_at IS NULL`, c.Actor, c.ActorSession).Scan(&actorOrg, &actorRole, &actorHash, &actorRevision)
-		if err != nil || actorRole != "super_admin" || role != "owner" || actorRevision != c.ActorRevision || !hmac.Equal([]byte(c.ActorPasswordDigest), []byte(passwordDigest(actorHash))) {
+		if err != nil {
+			return core_auth.Principal{}, verifyStorageError(err)
+		}
+		if actorRole != "super_admin" || role != "owner" || actorRevision != c.ActorRevision || !hmac.Equal([]byte(c.ActorPasswordDigest), []byte(passwordDigest(actorHash))) {
 			return core_auth.Principal{}, ErrUnauthorized
 		}
 	}
 	if role == "admin" {
 		if err := h.pool.QueryRow(ctx, `SELECT ARRAY(SELECT a.subdivision_id FROM lmsapp.admin_subdivisions a JOIN lmsapp.subdivisions s ON s.id=a.subdivision_id AND s.organization_id=a.organization_id WHERE a.user_id=$1 AND a.organization_id=$2 AND s.is_active AND s.archived_at IS NULL ORDER BY a.subdivision_id)`, c.Subject, orgID).Scan(&p.SubdivisionIDs); err != nil {
-			return core_auth.Principal{}, ErrUnauthorized
+			return core_auth.Principal{}, verifyStorageError(err)
 		}
 	}
 	if role == "employee" {
-		if err := h.pool.QueryRow(ctx, `SELECT ARRAY(SELECT s.id FROM lmsapp.users u JOIN lmsapp.subdivisions s ON s.id=u.subdivision_id AND s.organization_id=u.organization_id WHERE u.id=$1 AND u.organization_id=$2 AND s.is_active AND s.archived_at IS NULL)`, c.Subject, orgID).Scan(&p.SubdivisionIDs); err != nil || len(p.SubdivisionIDs) != 1 {
+		if err := h.pool.QueryRow(ctx, `SELECT ARRAY(SELECT s.id FROM lmsapp.users u JOIN lmsapp.subdivisions s ON s.id=u.subdivision_id AND s.organization_id=u.organization_id WHERE u.id=$1 AND u.organization_id=$2 AND s.is_active AND s.archived_at IS NULL)`, c.Subject, orgID).Scan(&p.SubdivisionIDs); err != nil {
+			return core_auth.Principal{}, verifyStorageError(err)
+		}
+		if len(p.SubdivisionIDs) != 1 {
 			return core_auth.Principal{}, ErrUnauthorized
 		}
 	}
 	return p, nil
+}
+
+func verifyStorageError(err error) error {
+	if errors.Is(err, core_postgres_pool.ErrNoRows) {
+		return ErrUnauthorized
+	}
+	return core_auth.ErrStorageUnavailable
+}
+
+// Session verification stays read-only while snapshot capture holds the write lease.
+func (h *Handler) verifySession(ctx context.Context, c claims, token string) (bool, *uuid.UUID, error) {
+	query := `WITH valid_session AS MATERIALIZED (
+ SELECT s.id,a.must_change_password,s.actor_session_id FROM lmsapp.user_sessions s JOIN lmsapp.auth_details a ON a.user_id=s.user_id
+ WHERE s.id=$1 AND s.user_id=$2 AND s.token_hash=$3 AND s.security_revision=$4 AND s.revoked_at IS NULL AND s.expires_at>now()
+ )`
+	if release, ok := maintenance.Default.Enter(); ok {
+		defer release()
+		query += `, touched AS (
+ UPDATE lmsapp.user_sessions s SET last_seen_at=now() FROM valid_session v
+ WHERE s.id=v.id AND s.revoked_at IS NULL AND s.last_seen_at<now()-interval '1 minute' RETURNING s.id
+ )`
+	}
+	var mustChange bool
+	var actorSession *uuid.UUID
+	err := h.pool.QueryRow(ctx, query+` SELECT must_change_password,actor_session_id FROM valid_session`, c.Session, c.Subject, tokenHash(token), c.Revision).Scan(&mustChange, &actorSession)
+	return mustChange, actorSession, err
 }
 
 // ClientIP applies the configured trusted-proxy policy to public endpoint rate limits.

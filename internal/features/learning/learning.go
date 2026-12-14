@@ -21,6 +21,8 @@ var errInvalid = errors.New("invalid input")
 var errConflict = errors.New("state conflict")
 var errForbidden = errors.New("access denied")
 
+const statusClientClosedRequest = 499
+
 type Handler struct {
 	db         pool.TransactionalPool
 	sweepAfter uuid.UUID
@@ -43,8 +45,6 @@ func (h *Handler) Routes() []server.Route {
 		{Method: "GET", Path: "/employee/results", Handler: h.results},
 		{Method: "GET", Path: "/employee/collections", Handler: h.collections},
 		{Method: "GET", Path: "/employee/collections/{id}", Handler: h.collection},
-		{Method: "POST", Path: "/employee/collections/{id}/acknowledge", Handler: h.acknowledge},
-		{Method: "GET", Path: "/employee/collections/{id}/versions", Handler: h.acknowledgedVersions},
 		{Method: "GET", Path: "/employee/collections/{id}/items", Handler: h.items},
 		{Method: "GET", Path: "/employee/collections/{id}/items/{item_id}", Handler: h.item},
 		{Method: "GET", Path: "/employee/profile", Handler: h.profile},
@@ -83,6 +83,8 @@ func idParam(w http.ResponseWriter, r *http.Request, name string) (uuid.UUID, bo
 }
 func respond(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, context.Canceled):
+		w.WriteHeader(statusClientClosedRequest)
 	case errors.Is(err, pool.ErrNoRows):
 		adminapi.Error(w, 404, "resource not found")
 	case errors.Is(err, errInvalid):

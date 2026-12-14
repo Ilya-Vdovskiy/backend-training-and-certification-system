@@ -9,6 +9,9 @@ import {
   returnToPlatform,
 } from "./api";
 import { theme, toggleTheme } from "./theme";
+import { returnPath } from "./navigation";
+import { updateReady } from "./install";
+import { confirmEditorSignOut, discardSuspendedEditor } from "./editorDraft";
 
 const route = useRoute();
 const router = useRouter();
@@ -16,7 +19,7 @@ const menuOpen = ref(false);
 const menuPanel = ref<HTMLElement | null>(null);
 const menuTrigger = ref<HTMLButtonElement | null>(null);
 const online = ref(navigator.onLine);
-const isLogin = computed(() => route.path === "/login");
+const standalone = computed(() => route.meta.standalone || !session.user);
 const title = computed(() => String(route.meta.title || "Панель"));
 const employee = computed(() => session.user?.role === "employee");
 const home = computed(() =>
@@ -31,15 +34,17 @@ const employeeItems = [
 ];
 const platform = computed(() => session.user?.role === "super_admin");
 const returnError = ref("");
+const settingsItem = { path: "/settings", label: "Настройки", icon: "settings" };
 const items = computed(() =>
   platform.value
-    ? [{ path: "/platform", label: "Организации", icon: "building" }]
+    ? [{ path: "/platform", label: "Организации", icon: "building" }, settingsItem]
     : employee.value
       ? [
           ...employeeItems.slice(0, 4),
           { path: "/learn/results", label: "Результаты", icon: "chart" },
-          { path: "/learn/notifications", label: "Уведомления", icon: "bell" },
+          { path: "/learn/programs", label: "Программы", icon: "layers" },
           employeeItems[4]!,
+          settingsItem,
         ]
       : [
           { path: "/", label: "Обзор", icon: "grid" },
@@ -52,6 +57,7 @@ const items = computed(() =>
           { path: "/assignments", label: "Назначения", icon: "send" },
           { path: "/analytics", label: "Аналитика", icon: "chart" },
           { path: "/reports", label: "Отчёты", icon: "table" },
+          { path: "/programs", label: "Программы", icon: "layers" },
           ...(session.user?.role === "owner"
             ? [
                 {
@@ -61,7 +67,7 @@ const items = computed(() =>
                 },
               ]
             : []),
-          { path: "/settings", label: "Настройки", icon: "settings" },
+          settingsItem,
         ],
 );
 async function leaveOrganization() {
@@ -114,9 +120,11 @@ function closeMenu() {
   if (wasOpen) nextTick(() => menuTrigger.value?.focus());
 }
 async function logout() {
+  if (!confirmEditorSignOut()) return;
   returnError.value = "";
   try {
     await logoutSession();
+    discardSuspendedEditor();
     closeMenu();
     await router.replace("/login");
   } catch (cause) {
@@ -148,11 +156,18 @@ function keydown(event: KeyboardEvent) {
 watch(() => route.fullPath, closeMenu);
 watch(
   () => session.user,
-  (user) => {
+  (user, previous) => {
+    if (user?.role === "super_admin" && previous?.impersonator && !route.meta.platform)
+      router.replace("/platform");
     if (!user)
       setTimeout(() => {
-        if (!session.user && route.path !== "/login")
-          router.replace({ path: "/login", query: { next: route.fullPath } });
+        if (!session.user && !route.meta.public)
+          router.replace({
+            path: "/login",
+            query: {
+              next: route.path === "/change-password" ? returnPath(route.query.next) : route.fullPath,
+            },
+          });
       }, 0);
   },
 );
@@ -185,8 +200,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <a v-if="!isLogin" href="#main" class="learn-skip-link">К содержимому</a>
-  <RouterView v-if="isLogin" />
+  <a v-if="!standalone" href="#main" class="learn-skip-link">К содержимому</a>
+  <RouterView v-if="standalone && route.meta.standalone" />
+  <div v-else-if="standalone" class="loading" role="status">Открываем страницу входа…</div>
   <div v-else class="app-shell" :class="{ 'employee-shell': employee }">
     <aside class="sidebar" aria-label="Основная навигация">
       <RouterLink :to="home" class="brand" aria-label="Площадка, на главную"
@@ -261,6 +277,9 @@ onUnmounted(() => {
       </header>
       <main class="sheet" id="main">
         <div class="page">
+          <div v-if="updateReady" class="notice-box" role="status">
+            Обновление готово. Завершите работу и закройте все открытые вкладки Площадки, чтобы применить его.
+          </div>
           <div
             v-if="session.platform"
             class="impersonation-banner"

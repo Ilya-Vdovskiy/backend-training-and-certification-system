@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { protectedFile, downloadProtectedFile } from "../api";
 import MarkdownView from "./MarkdownView.vue";
+import { richTextSummary } from "../richText";
 const props = withDefaults(
   defineProps<{
     assetId?: string;
@@ -15,6 +16,15 @@ const props = withDefaults(
 const source = ref(""),
   loading = ref(false),
   error = ref("");
+const externalLink = computed(() => {
+  if (!props.url.startsWith("https://")) return "";
+  try {
+    const url = new URL(props.url);
+    return url.protocol === "https:" && !url.username && !url.password ? url.href : "";
+  } catch {
+    return "";
+  }
+});
 let version = 0;
 function revoke() {
   if (source.value) URL.revokeObjectURL(source.value);
@@ -25,7 +35,9 @@ watch(
   async () => {
     const current = ++version;
     revoke();
+    loading.value = false;
     error.value = "";
+    if (externalLink.value) return;
     if (!props.assetId && !props.url) return;
     if (!["image", "video", "audio"].includes(props.kind)) return;
     loading.value = true;
@@ -59,7 +71,7 @@ onUnmounted(() => {
     <img
       v-if="source && kind === 'image'"
       :src="source"
-      :alt="caption || title"
+      :alt="caption ? richTextSummary(caption) : title"
     /><video
       v-else-if="source && kind === 'video'"
       :src="source"
@@ -74,8 +86,15 @@ onUnmounted(() => {
     ></audio>
     <div v-if="kind === 'file' || (!source && !loading)" class="preview-file">
       <span>{{ title || "Файл" }}</span
+      ><a
+        v-if="externalLink"
+        class="button small"
+        :href="externalLink"
+        target="_blank"
+        rel="noopener noreferrer"
+      >Открыть внешний файл</a
       ><button
-        v-if="assetId || url"
+        v-else-if="assetId || url"
         class="button small"
         type="button"
         @click="download"

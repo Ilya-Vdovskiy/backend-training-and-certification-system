@@ -27,6 +27,25 @@ type fakeTag int64
 
 func (f fakeTag) RowsAffected() int64 { return int64(f) }
 
+type fakeRows struct {
+	rows []fakeRow
+	next int
+}
+
+func (r *fakeRows) Close()     {}
+func (r *fakeRows) Err() error { return nil }
+func (r *fakeRows) Next() bool {
+	r.next++
+	return r.next <= len(r.rows)
+}
+func (r *fakeRows) Scan(dst ...any) error { return r.rows[r.next-1](dst...) }
+
+type storedImport struct {
+	id                 uuid.UUID
+	first, last, login string
+	expires            time.Time
+}
+
 type onboardingPool struct {
 	mu                                 sync.Mutex
 	org, user, invite                  uuid.UUID
@@ -35,6 +54,9 @@ type onboardingPool struct {
 	accepted                           bool
 	passwordHash                       string
 	imported, failAt, begins, capacity int
+	subdivision                        uuid.UUID
+	invitations                        map[string]storedImport
+	loginTaken                         map[string]bool
 }
 type onboardingTx struct {
 	p            *onboardingPool
@@ -43,6 +65,9 @@ type onboardingTx struct {
 	passwordHash string
 	done         bool
 	orgLocked    bool
+	users        map[uuid.UUID]storedImport
+	invitations  map[string]storedImport
+	loginTaken   map[string]bool
 }
 
 func (p *onboardingPool) OpTimeout() time.Duration                                 { return 3 * time.Second }
@@ -54,7 +79,7 @@ func (p *onboardingPool) Exec(context.Context, string, ...any) (pool.CommandTag,
 func (p *onboardingPool) Begin(context.Context) (pool.Tx, error) {
 	p.mu.Lock()
 	p.begins++
-	return &onboardingTx{p: p}, nil
+	return &onboardingTx{p: p, users: map[uuid.UUID]storedImport{}, invitations: map[string]storedImport{}, loginTaken: map[string]bool{}}, nil
 }
 func (p *onboardingPool) QueryRow(_ context.Context, sql string, args ...any) pool.Row {
 	return fakeRow(func(dst ...any) error {
@@ -66,7 +91,35 @@ func (p *onboardingPool) QueryRow(_ context.Context, sql string, args ...any) po
 func (tx *onboardingTx) QueryRow(_ context.Context, sql string, args ...any) pool.Row {
 	return fakeRow(func(dst ...any) error { return tx.scan(sql, args, dst) })
 }
-func (tx *onboardingTx) Query(context.Context, string, ...any) (pool.Rows, error) { panic("unused") }
+func (tx *onboardingTx) Query(_ context.Context, sql string, args ...any) (pool.Rows, error) {
+	switch {
+	case strings.HasPrefix(sql, "SELECT d.id,d.name"):
+		return &fakeRows{rows: []fakeRow{func(dst ...any) error {
+			*dst[0].(*uuid.UUID) = tx.p.subdivision
+			*dst[1].(*string) = "Зал"
+			return nil
+		}}}, nil
+	case strings.Contains(sql, "FROM unnest"):
+		rows := &fakeRows{}
+		for i, hash := range args[2].([][]byte) {
+			if item, ok := tx.p.invitations[string(hash)]; ok {
+				rows.rows = append(rows.rows, func(dst ...any) error {
+					*dst[0].(*int) = i + 1
+					*dst[1].(*uuid.UUID) = item.id
+					*dst[2].(*string) = item.first
+					*dst[3].(*string) = item.last
+					*dst[4].(*string) = item.login
+					*dst[5].(*time.Time) = item.expires
+					*dst[6].(*bool) = true
+					return nil
+				})
+			}
+		}
+		return rows, nil
+	default:
+		return nil, fmt.Errorf("unexpected query: %s", sql)
+	}
+}
 func (tx *onboardingTx) scan(sql string, args, dst []any) error {
 	switch {
 	case strings.Contains(sql, "FROM lmsapp.organizations WHERE"):
@@ -77,8 +130,8 @@ func (tx *onboardingTx) scan(sql string, args, dst []any) error {
 		*dst[0].(*int) = tx.p.capacity
 		*dst[1].(*int) = tx.p.imported
 		return nil
-	case strings.Contains(sql, "SELECT count(*) FROM lmsapp.subdivisions"):
-		*dst[0].(*int) = len(args[1].([]uuid.UUID))
+	case strings.Contains(sql, "role::text=$3"):
+		*dst[0].(*bool) = true
 		return nil
 	case strings.HasPrefix(sql, "SELECT EXISTS"):
 		*dst[0].(*bool) = false
@@ -91,7 +144,9 @@ func (tx *onboardingTx) scan(sql string, args, dst []any) error {
 		if tx.p.failAt == tx.delta {
 			return &pgconn.PgError{Code: "23505"}
 		}
-		*dst[0].(*uuid.UUID) = uuid.New()
+		id := uuid.New()
+		*dst[0].(*uuid.UUID) = id
+		tx.users[id] = storedImport{id: id, last: args[2].(string), first: args[3].(string)}
 		return nil
 	case strings.Contains(sql, "FROM lmsapp.user_invitations i JOIN"):
 		if tx.p.accepted || tx.accepted || !bytes.Equal(args[0].([]byte), tx.p.token) || !tx.p.expires.After(time.Now()) {
@@ -114,6 +169,21 @@ func (tx *onboardingTx) scan(sql string, args, dst []any) error {
 	}
 }
 func (tx *onboardingTx) Exec(_ context.Context, sql string, args ...any) (pool.CommandTag, error) {
+	if strings.HasPrefix(sql, "INSERT INTO lmsapp.auth_details") {
+		id, login := args[0].(uuid.UUID), args[1].(string)
+		if tx.p.loginTaken[login] || tx.loginTaken[login] {
+			return fakeTag(0), nil
+		}
+		tx.loginTaken[login] = true
+		item := tx.users[id]
+		item.login = login
+		tx.users[id] = item
+	}
+	if strings.HasPrefix(sql, "INSERT INTO lmsapp.user_invitations") {
+		item := tx.users[args[0].(uuid.UUID)]
+		item.expires = args[3].(time.Time)
+		tx.invitations[string(args[2].([]byte))] = item
+	}
 	if strings.HasPrefix(sql, "UPDATE lmsapp.user_invitations") {
 		if tx.p.accepted || tx.accepted {
 			return fakeTag(0), nil
@@ -127,6 +197,20 @@ func (tx *onboardingTx) Exec(_ context.Context, sql string, args ...any) (pool.C
 }
 func (tx *onboardingTx) Commit(context.Context) error {
 	tx.p.imported += tx.delta
+	if len(tx.invitations) > 0 {
+		if tx.p.invitations == nil {
+			tx.p.invitations = map[string]storedImport{}
+		}
+		for hash, item := range tx.invitations {
+			tx.p.invitations[hash] = item
+		}
+		if tx.p.loginTaken == nil {
+			tx.p.loginTaken = map[string]bool{}
+		}
+		for login := range tx.loginTaken {
+			tx.p.loginTaken[login] = true
+		}
+	}
 	tx.p.accepted = tx.accepted || tx.p.accepted
 	if tx.passwordHash != "" {
 		tx.p.passwordHash = tx.passwordHash
@@ -151,80 +235,102 @@ func jsonRequest(path string, body any, p *coreauth.Principal) *http.Request {
 	}
 	return r
 }
-func csvRows(sub uuid.UUID, count int) string {
-	var b strings.Builder
-	b.WriteString(csvHeader + "\n")
-	for i := 0; i < count; i++ {
-		fmt.Fprintf(&b, "Петров,Иван,p%d@example.test,person%d,%s,employee,training,Специалист\n", i, i, sub)
-	}
-	return b.String()
+func csvRows(count int) string {
+	return strings.Join(csvHeader, ";") + "\n" + strings.Repeat("Петров;Иван;Специалист;Зал;;;;;;\n", count)
 }
-func TestCSVRejectsEscalationDuplicatesAndOversize(t *testing.T) {
-	sub := uuid.New()
-	owner := coreauth.Principal{Role: "owner"}
-	admin := coreauth.Principal{Role: "admin", SubdivisionIDs: []uuid.UUID{sub}}
-	for _, tc := range []struct {
-		name, raw string
-		p         coreauth.Principal
-	}{{"owner escalation", strings.Replace(csvRows(sub, 1), "employee", "owner", 1), owner}, {"admin escalation", strings.Replace(csvRows(sub, 1), "employee", "admin", 1), admin}, {"scope", csvRows(uuid.New(), 1), admin}, {"duplicates", csvHeader + "\n" + strings.Repeat(strings.Split(csvRows(sub, 1), "\n")[1]+"\n", 2), owner}, {"limit", csvRows(sub, 501), owner}, {"header", "email,password\nsecret,secret", owner}} {
+
+func TestCSVImportsHumanReadableRows(t *testing.T) {
+	data := "\ufeff" + strings.Join(csvHeader, ";") + "\r\n" +
+		"Иванов;Иван;Бариста;Зал;8 (912) 345-67-89;I@EXAMPLE.TEST;@t;79999999999;vk.test;09.12.2026\r\n" +
+		"Иванов;Игорь;Бариста;Зал;;;;;;\r\n"
+	rows, errs := parseCSV(data)
+	if len(errs) != 0 || len(rows) != 2 {
+		t.Fatalf("valid spreadsheet rejected: %v", errs)
+	}
+	v := rows[0].User
+	if rows[0].Subdivision != "Зал" || v.Login != "ivanov.i" || rows[1].User.Login != v.Login || v.Email != "i@example.test" || rows[1].User.Email != "" || *v.PhoneNumber != "+79123456789" || *v.HiredAt != "2026-12-09" || *v.Telegram != "@t" || *v.Whatsapp != "79999999999" || *v.VK != "vk.test" {
+		t.Fatal("fields were not parsed correctly")
+	}
+	if rows, errs := parseCSV("Подразделения,Должность,Имя,Фамилия\nЗал,Бариста,Юрий,Щербаков"); len(errs) != 0 || len(rows) != 1 || rows[0].User.Login != "shcherbakov.y" {
+		t.Fatalf("comma delimiter or reordered columns rejected: %v", errs)
+	}
+	if loginBase("李", "雷") != "employee" {
+		t.Fatal("login must have a Latin fallback")
+	}
+}
+
+func TestCSVRejectsInvalidRowsAndPrivilegeColumns(t *testing.T) {
+	for _, tc := range []struct{ name, raw string }{
+		{"privilege columns", "Фамилия,Имя,Должность,Подразделения,Роль\nПетров,Иван,Бариста,Зал,admin"},
+		{"missing required cell", "Фамилия,Имя,Должность,Подразделения\nПетров,Иван,,Зал"},
+		{"duplicate email", "Фамилия,Имя,Должность,Подразделения,Почта\nПетров,Иван,Бариста,Зал,a@example.test\nИванов,Иван,Бариста,Зал,A@example.test"},
+		{"invalid date", "Фамилия,Имя,Должность,Подразделения,Дата найма\nПетров,Иван,Бариста,Зал,31.02.2026"},
+		{"limit", csvRows(501)}, {"header", "email,password\nsecret,secret"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, errs := parseCSV(tc.raw, tc.p); len(errs) == 0 {
+			if _, errs := parseCSV(tc.raw); len(errs) == 0 {
 				t.Fatal("invalid CSV accepted")
 			}
 		})
 	}
-	if records, errs := parseCSV(csvRows(sub, 2), admin); len(errs) != 0 || len(records) != 2 {
-		t.Fatalf("valid scoped CSV rejected: %v", errs)
-	}
 }
-func TestImportDryRunAtomicFailureAndConfirmation(t *testing.T) {
+
+func TestImportDryRunAtomicFailureAndRetry(t *testing.T) {
 	p := coreauth.Principal{UserID: uuid.New(), OrganizationID: uuid.New(), Role: "owner"}
-	sub := uuid.New()
-	db := &onboardingPool{org: p.OrganizationID, capacity: 1000}
+	db := &onboardingPool{org: p.OrganizationID, subdivision: uuid.New(), capacity: 1000, loginTaken: map[string]bool{"petrov.i": true}}
 	h := NewHandler(db)
-	raw := csvRows(sub, 2)
+	raw := csvRows(2)
 	w := httptest.NewRecorder()
 	h.Import(w, jsonRequest("/admin/onboarding/import", map[string]any{"csv": raw, "dry_run": true}, &p))
 	if w.Code != 200 || db.imported != 0 {
-		t.Fatalf("dryrun wrote data: %d %s", w.Code, w.Body.String())
+		t.Fatalf("dry run wrote data: %d %s", w.Code, w.Body.String())
 	}
-	var report importReport
-	if json.Unmarshal(w.Body.Bytes(), &report) != nil || !report.Valid || report.Confirmation == "" {
+	var preview importReport
+	if json.Unmarshal(w.Body.Bytes(), &preview) != nil || !preview.Valid || preview.Confirmation == "" {
 		t.Fatal("missing validated preview")
 	}
-	w = httptest.NewRecorder()
-	h.Import(w, jsonRequest("/admin/onboarding/import", map[string]any{"csv": raw + "\n", "dry_run": false, "confirmation": report.Confirmation}, &p))
-	if w.Code != 409 {
+	request := func(csv string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.Import(w, jsonRequest("/admin/onboarding/import", map[string]any{"csv": csv, "confirmation": preview.Confirmation}, &p))
+		return w
+	}
+	if w := request(raw + "\n"); w.Code != 409 {
 		t.Fatal("changed CSV confirmed")
 	}
 	db.failAt = 2
-	w = httptest.NewRecorder()
-	h.Import(w, jsonRequest("/admin/onboarding/import", map[string]any{"csv": raw, "dry_run": false, "confirmation": report.Confirmation}, &p))
-	if w.Code != 409 || db.imported != 0 {
-		t.Fatalf("failed import partially committed: %d rows %d", w.Code, db.imported)
+	if w := request(raw); w.Code != 409 || db.imported != 0 || len(db.invitations) != 0 {
+		t.Fatalf("failed import partially committed: %d", w.Code)
 	}
 	db.failAt = 0
-	w = httptest.NewRecorder()
-	h.Import(w, jsonRequest("/admin/onboarding/import", map[string]any{"csv": raw, "dry_run": false, "confirmation": report.Confirmation}, &p))
-	if w.Code != 201 || db.imported != 2 {
-		t.Fatalf("valid import failed: %d %s", w.Code, w.Body.String())
+	w = request(raw)
+	var report importReport
+	if w.Code != 201 || db.imported != 2 || json.Unmarshal(w.Body.Bytes(), &report) != nil || len(report.Invitations) != 2 {
+		t.Fatalf("valid import failed: %d", w.Code)
 	}
-	if strings.Contains(w.Body.String(), "password") || strings.Contains(w.Body.String(), "token") {
-		t.Fatal("import leaked credentials")
+	if report.Invitations[0].Login != "petrov.i2" || report.Invitations[1].Login != "petrov.i3" || report.Invitations[0].AcceptPath == report.Invitations[1].AcceptPath {
+		t.Fatal("colliding names must get different logins and invitations")
+	}
+	if strings.Contains(w.Body.String(), "password") || !strings.HasPrefix(report.Invitations[0].AcceptPath, "/invite#token=") {
+		t.Fatal("response must contain invitation links without passwords")
+	}
+	if replay := request(raw); replay.Code != 201 || db.imported != 2 || replay.Body.String() != w.Body.String() {
+		t.Fatal("retry did not return the same invitation report")
 	}
 }
+
 func TestImportQuotaAndRowValidationPreventWrites(t *testing.T) {
 	p := coreauth.Principal{UserID: uuid.New(), OrganizationID: uuid.New(), Role: "owner"}
-	db := &onboardingPool{org: p.OrganizationID, capacity: 1}
+	db := &onboardingPool{org: p.OrganizationID, subdivision: uuid.New(), capacity: 1}
 	h := NewHandler(db)
 	w := httptest.NewRecorder()
-	h.Import(w, jsonRequest("/admin/onboarding/import", map[string]any{"csv": csvRows(uuid.New(), 2), "dry_run": true}, &p))
+	h.Import(w, jsonRequest("/admin/onboarding/import", map[string]any{"csv": csvRows(2), "dry_run": true}, &p))
 	var report importReport
 	_ = json.Unmarshal(w.Body.Bytes(), &report)
 	if w.Code != 200 || report.Valid || len(report.Errors) != 1 || report.Errors[0].Row != 3 || db.imported != 0 {
 		t.Fatalf("quota not previewed: %s", w.Body.String())
 	}
 }
+
 func TestInvitationSingleUseConcurrentAcceptanceAndNoSecretEcho(t *testing.T) {
 	token, hash, _ := secret()
 	db := &onboardingPool{org: uuid.New(), user: uuid.New(), invite: uuid.New(), token: hash, expires: time.Now().Add(time.Hour)}

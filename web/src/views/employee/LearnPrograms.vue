@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-import { RouterLink, useRoute } from "vue-router";
+import { nextTick, onMounted, ref, watch } from "vue";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import { request, rows, type Row, type List } from "../../api";
 import { workforceDate, workforceLabel } from "../../workforce";
 import ContentPreview from "../../components/ContentPreview.vue";
-const route = useRoute();
+const route = useRoute(), router = useRouter();
 const items = ref<Row[]>([]),
   selected = ref<Row | null>(null),
   loading = ref(true),
@@ -12,6 +12,7 @@ const items = ref<Row[]>([]),
   error = ref(""),
   offset = ref(0),
   total = ref(0);
+let detailVersion = 0;
 async function load() {
   loading.value = true;
   error.value = "";
@@ -21,7 +22,7 @@ async function load() {
     );
     items.value = rows(data);
     total.value = data.total ?? items.value.length;
-    if (selected.value) await detail(selected.value.id);
+    if (typeof route.query.id === "string") await detail(route.query.id);
   } catch (cause) {
     error.value = (cause as Error).message;
   } finally {
@@ -29,15 +30,18 @@ async function load() {
   }
 }
 async function detail(id: string) {
+  const version = ++detailVersion;
   error.value = "";
   try {
-    selected.value = await request<Row>(`/employee/programs/${id}`);
+    const result = await request<Row>(`/employee/programs/${id}`);
+    if (version !== detailVersion) return;
+    selected.value = result;
   } catch (cause) {
-    error.value = (cause as Error).message;
+    if (version === detailVersion) error.value = (cause as Error).message;
   }
 }
 async function complete(step: Row, block: Row) {
-  if (!selected.value) return;
+  if (!selected.value || saving.value) return;
   saving.value = block.id;
   error.value = "";
   try {
@@ -52,9 +56,22 @@ async function complete(step: Row, block: Row) {
     saving.value = "";
   }
 }
-onMounted(async () => {
-  await load();
-  if (route.query.id) await detail(String(route.query.id));
+onMounted(load);
+watch(() => route.query.id, (id) => {
+  selected.value = null;
+  if (typeof id === "string") detail(id);
+  else { detailVersion++; error.value = ""; }
+});
+watch([() => selected.value?.id, () => route.query.step, () => route.query.course, loading], async () => {
+  if (loading.value || !selected.value) return;
+  const step = typeof route.query.step === "string"
+    ? route.query.step
+    : selected.value.steps?.find((value: Row) =>
+        value.status === "assigned" && value.course_id === route.query.course,
+      )?.id;
+  if (!step) return;
+  await nextTick();
+  document.getElementById(`program-step-${step}`)?.scrollIntoView();
 });
 </script>
 <template>
@@ -69,7 +86,7 @@ onMounted(async () => {
         }}
       </p>
     </div>
-    <button v-if="selected" class="button" @click="selected = null">
+    <button v-if="selected" class="button" @click="router.push('/learn/programs')">
       Все программы</button
     ><button v-else class="button" @click="load">Обновить</button>
   </div>
@@ -85,6 +102,7 @@ onMounted(async () => {
     <section
       v-for="step in selected.steps"
       :key="step.id"
+      :id="`program-step-${step.id}`"
       class="learn-section"
     >
       <div class="page-head">
@@ -130,7 +148,7 @@ onMounted(async () => {
           <ContentPreview :block="block" /><button
             v-if="!block.completed && step.status === 'assigned'"
             class="button primary"
-            :disabled="saving === block.id"
+            :disabled="!!saving"
             @click="complete(step, block)"
           >
             {{
@@ -148,9 +166,9 @@ onMounted(async () => {
               exam.passed ? "Зачтено в этом цикле" : "Требуется пройти"
             }}</span
           >
-          <RouterLink class="button small" :to="`/learn/exams/${exam.id}`">{{
-            exam.passed ? "Результат теста" : "Открыть тест"
-          }}</RouterLink>
+          <RouterLink v-if="!exam.passed" class="button small" :to="`/learn/exams/${exam.id}`">
+            Открыть тест
+          </RouterLink>
         </div></template
       >
     </section></template
@@ -180,9 +198,9 @@ onMounted(async () => {
           <td>{{ item.completed_steps }} из {{ item.total_steps }}</td>
           <td>{{ workforceDate(item.next_due_at) }}</td>
           <td>
-            <button class="link" @click="detail(item.id)">
+            <RouterLink class="link" :to="{ path: '/learn/programs', query: { id: item.id } }">
               Открыть программу
-            </button>
+            </RouterLink>
           </td>
         </tr>
       </tbody>

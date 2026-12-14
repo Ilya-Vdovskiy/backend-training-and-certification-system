@@ -15,5 +15,4 @@ receivers:
           authorization:
             type: Bearer
             credentials_file: /run/secrets/operations_token
-# Alerts remain in local Alertmanager UI and the authenticated platform endpoint.
-# No email, chat or other external recipient is configured.
+# The independent host uses external_check.py and its own notification channel.

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
-import { ApiError, canEditResource, request, session, type Row } from "../api";
+import { ApiError, allRows, canEditResource, request, session, type Row } from "../api";
 import { validateForm } from "../forms";
-import { newContentBlock, blockContent, type ContentBlock } from "../content";
-import ContentEditor from "../components/ContentEditor.vue";
+import { useEditorDraft } from "../editorDraft";
+import { newContentBlock, contentBlockPayload, missingMedia, newContentKey, type ContentBlock } from "../content";
+import ContentBlocks from "../components/ContentBlocks.vue";
 import MarkdownEditor from "../components/MarkdownEditor.vue";
 import LearningPreview from "../components/LearningPreview.vue";
 import ActionMenu from "../components/ActionMenu.vue";
@@ -19,28 +20,14 @@ const loading = ref(true),
   status = ref("draft");
 const previewOpen = ref(false);
 const originalScope = ref<string[]>([]);
-const editable = computed(() => !id || canEditResource(originalScope.value));
-const readOnly = computed(() => !editable.value || status.value !== "draft");
-const courseVersion = ref<Row>({}),
-  versions = ref<Row[]>([]),
-  versionNotes = ref("");
-async function cloneCourse(independent: boolean) {
-  if (saving.value) return;
-  saving.value = true;
-  error.value = "";
-  try {
-    const result = await request<Row>(
-      `/admin/courses/${id}/${independent ? "copy" : "revision"}`,
-      { method: "POST", body: { notes: versionNotes.value } },
-    );
-    await router.push(`/courses/${result.id}`);
-  } catch (cause) {
-    error.value = (cause as Error).message;
-  } finally {
-    saving.value = false;
-  }
-}
-type Module = { title: string; description: string; blocks: ContentBlock[] };
+const linkedTests = ref<Row[]>([]);
+const editing = ref(!id);
+const loaded = ref(!id);
+const editable = computed(() => loaded.value && (!id || canEditResource(originalScope.value)));
+const closed = computed(() => status.value === "archived");
+const readOnly = computed(() => !editing.value || !editable.value || closed.value);
+const pending = computed(() => saving.value || loading.value || !!uploads.value);
+type Module = { id?: string; key: string; title: string; description: string; blocks: ContentBlock[] };
 const form = reactive<{
   title: string;
   description: string;
@@ -59,8 +46,13 @@ const form = reactive<{
       : [],
   modules: [],
 });
+const editor = useEditorDraft(
+  () => ({ ...form }),
+  (value) => Object.assign(form, value),
+);
 function addModule() {
   form.modules.push({
+    key: newContentKey(),
     title: "",
     description: "",
     blocks: [newContentBlock()],
@@ -74,7 +66,11 @@ async function load() {
   error.value = "";
   try {
     if (id) {
-      const course = await request<Row>(`/admin/courses/${id}`);
+      const [course, exams] = await Promise.all([
+        request<Row>(`/admin/courses/${id}`),
+        allRows(`/admin/exams?course_id=${id}&status=all`),
+      ]);
+      linkedTests.value = exams;
       form.title = course.title;
       form.description = course.description || "";
       form.category = course.category;
@@ -82,17 +78,17 @@ async function load() {
       form.subdivision_ids = course.subdivision_ids || [];
       originalScope.value = [...form.subdivision_ids];
       form.modules = (course.modules || []).map((module: Row) => ({
+        id: module.id,
+        key: module.id,
         title: module.title,
         description: module.description || "",
         blocks: (module.blocks || []).map(newContentBlock),
       }));
       status.value = course.status;
-      courseVersion.value = course;
-      versionNotes.value = course.version_notes || "";
-      versions.value = (
-        await request<{ items: Row[] }>(`/admin/courses/${id}/versions`)
-      ).items;
     }
+    loaded.value = true;
+    editor.loadDraft(editable.value && !closed.value);
+    if (editor.restored.value) editing.value = true;
   } catch (cause) {
     error.value = (cause as Error).message;
   } finally {
@@ -106,45 +102,35 @@ async function save() {
   error.value = "";
   success.value = "";
   if (!validateForm("#course-form")) return false;
-  for (const module of form.modules)
-    for (const block of module.blocks)
-      if (
-        ["image", "video", "file"].includes(block.type) &&
-        !block.media_asset_id
-      ) {
-        error.value = "Загрузите файл в каждом медиаблоке.";
-        return false;
-      }
+  if (form.modules.some((module) => missingMedia(module.blocks))) {
+    error.value = "Загрузите файл в каждом медиаблоке.";
+    return false;
+  }
   saving.value = true;
   try {
     const result = await request<Row>(`/admin/courses${id ? `/${id}` : ""}`, {
       method: id ? "PUT" : "POST",
       body: {
         title: form.title.trim(),
-        version_notes: versionNotes.value,
         description: form.description.trim() || null,
         category: form.category,
         duration: form.duration ? Number(form.duration) : null,
         ...(id ? { subdivision_ids: form.subdivision_ids } : {}),
         modules: form.modules.map((module, index) => ({
+          ...(module.id ? { id: module.id } : {}),
           title: module.title.trim(),
           description: module.description.trim() || null,
           position: index + 1,
-          blocks: module.blocks.map((block, bi) => ({
-            type: block.type,
-            position: bi + 1,
-            content: blockContent(block),
-            media_asset_id: ["image", "video", "file"].includes(block.type)
-              ? block.media_asset_id
-              : null,
-          })),
+          blocks: module.blocks.map((block, index) => contentBlockPayload(block, index)),
         })),
       },
     });
+    editor.markSaved();
     if (!id) await router.replace(`/courses/${result.id}`);
     else {
-      success.value = "Курс сохранён.";
+      editing.value = false;
       await load();
+      success.value = "Курс сохранён.";
     }
     return true;
   } catch (cause) {
@@ -172,8 +158,11 @@ async function changeState(verb: "archive" | "restore" | "delete") {
       `/admin/courses/${id}${verb === "delete" ? "" : `/${verb}`}`,
       { method: verb === "delete" ? "DELETE" : "POST" },
     );
-    if (verb === "delete") await router.replace("/courses");
-    else {
+    if (verb === "delete") {
+      editor.markSaved();
+      await router.replace("/courses");
+    } else {
+      editing.value = false;
       await load();
       success.value =
         verb === "archive" ? "Курс перемещён в архив." : "Курс восстановлен.";
@@ -190,22 +179,26 @@ async function changeState(verb: "archive" | "restore" | "delete") {
   }
 }
 async function publish() {
-  if (!id || !(await save())) return;
+  if (!id || pending.value || !editable.value || status.value !== "draft") return;
   error.value = "";
   saving.value = true;
   try {
     await request(`/admin/courses/${id}/publish`, {
       method: "POST",
-      body: { notes: versionNotes.value },
     });
     await load();
-    status.value = "published";
     success.value = "Курс опубликован.";
   } catch (cause) {
     error.value = (cause as Error).message;
   } finally {
     saving.value = false;
   }
+}
+async function cancelEdit() {
+  if (pending.value) return;
+  if (editor.dirty.value && !confirm("Отменить несохранённые изменения?")) return;
+  editing.value = false;
+  await load();
 }
 </script>
 <template>
@@ -214,141 +207,57 @@ async function publish() {
       <RouterLink to="/courses" class="link small"
         >← К списку курсов</RouterLink
       >
-      <h1 style="margin-top: 12px">
-        {{ id ? "Редактор курса" : "Новый курс" }}
-      </h1>
-      <p>
-        {{
-          id
-            ? "Модули и содержание курса"
-            : "Сохраните черновик, затем опубликуйте курс"
-        }}
-      </p>
+      <div class="editor-title">
+        <h1>{{ id ? form.title || "Курс" : "Новый курс" }}</h1>
+        <span v-if="id && loaded" class="badge" :class="{ positive: status === 'published' }">
+          {{ status === "published" ? "Опубликован" : closed ? "Архив" : "Черновик" }}
+        </span>
+      </div>
     </div>
-    <div class="page-actions">
-      <span
-        v-if="id"
-        class="badge"
-        :class="status === 'published' ? 'positive' : ''"
-        >{{
-          status === "published"
-            ? "Опубликован"
-            : status === "archived"
-              ? "Архив"
-              : "Черновик"
-        }}</span
-      ><button
-        class="button"
-        type="button"
-        :disabled="loading || !!uploads"
-        @click="previewOpen = true"
-      >
-        Предпросмотр</button
-      ><ActionMenu v-if="editable && id" label="Действия курса"
-        ><button
-          v-if="status !== 'draft'"
-          type="button"
-          :disabled="saving"
-          @click="cloneCourse(false)"
-        >
-          Создать новую версию</button
-        ><button type="button" :disabled="saving" @click="cloneCourse(true)">
-          Копировать как новый курс</button
-        ><RouterLink
-          v-if="status === 'published'"
-          :to="`/assignments?new=1&course_id=${id}&content_type=course`"
-          >Назначить эту версию</RouterLink
-        ><button
-          v-if="status === 'draft'"
-          type="button"
-          :disabled="saving || loading || !!uploads"
-          @click="publish"
-        >
-          Опубликовать</button
-        ><button
-          v-if="status !== 'archived'"
-          type="button"
-          :disabled="saving || loading"
-          @click="changeState('archive')"
-        >
-          Архивировать</button
-        ><button
-          v-else
-          type="button"
-          :disabled="saving || loading"
-          @click="changeState('restore')"
-        >
-          Восстановить</button
-        ><button
-          class="danger-text"
-          type="button"
-          :disabled="saving || loading"
-          @click="changeState('delete')"
-        >
-          Удалить
-        </button></ActionMenu
-      >
-      <button
-        v-if="editable && status === 'draft'"
-        class="button primary"
-        :disabled="saving || loading || !!uploads"
-        @click="save"
-      >
-        {{ saving ? "Сохраняем…" : "Сохранить" }}
+    <div v-if="loaded" class="page-actions">
+      <button class="button" type="button" :disabled="pending" @click="previewOpen = true">
+        Предпросмотр
       </button>
+      <template v-if="editable">
+        <button v-if="id && editing" class="button" type="button" :disabled="pending" @click="cancelEdit">
+          Отмена
+        </button>
+        <ActionMenu v-if="id && !editing" label="Действия курса" :disabled="pending">
+          <RouterLink
+            v-if="status === 'published'"
+            :to="`/assignments?new=1&course_id=${id}&content_type=course`"
+          >Назначить курс</RouterLink>
+          <button v-if="!closed" type="button" @click="changeState('archive')">Архивировать</button>
+          <button v-else type="button" @click="changeState('restore')">Восстановить</button>
+          <button class="danger-text" type="button" @click="changeState('delete')">Удалить</button>
+        </ActionMenu>
+        <button
+          v-if="!editing && !closed" class="button" :class="{ primary: status !== 'draft' }"
+          type="button" :disabled="pending" @click="editing = true"
+        >Редактировать</button>
+        <button
+          v-if="!editing && status === 'draft'" class="button primary"
+          type="button" :disabled="pending" @click="publish"
+        >Опубликовать</button>
+        <button v-if="!readOnly" class="button primary" :disabled="pending" type="submit" form="course-form">
+          {{ saving ? "Сохраняем…" : id ? "Сохранить" : "Сохранить черновик" }}
+        </button>
+      </template>
     </div>
   </div>
   <div v-if="error" class="error-box" role="alert">{{ error }}</div>
+  <div v-if="editor.restored.value" class="notice-box" role="status">
+    Несохранённые изменения восстановлены после повторного входа.
+  </div>
   <div v-if="success" class="notice-box success-box" role="status">
     {{ success }}
   </div>
-  <section v-if="id && !loading" class="panel" style="margin-bottom: 20px">
-    <h2>Версия {{ courseVersion.version || 1 }}</h2>
-    <p class="muted">
-      {{
-        courseVersion.published_at
-          ? `Опубликована ${new Date(courseVersion.published_at).toLocaleString("ru-RU")}`
-          : "Черновик новой версии"
-      }}. Назначения и результаты других версий сохраняются.
-    </p>
-    <p v-if="courseVersion.published_by_name" class="small muted">
-      Автор публикации: {{ courseVersion.published_by_name }}
-    </p>
-    <div v-if="!readOnly" class="field">
-      <label for="course-version-notes">Что изменилось в версии</label
-      ><textarea
-        id="course-version-notes"
-        v-model="versionNotes"
-        class="input"
-        maxlength="4000"
-        rows="2"
-      />
-    </div>
-    <p v-else-if="courseVersion.version_notes">
-      {{ courseVersion.version_notes }}
-    </p>
-    <details>
-      <summary>История версий · {{ versions.length }}</summary>
-      <div v-for="version in versions" :key="version.id" class="toolbar">
-        <RouterLink :to="`/courses/${version.id}`" class="link"
-          >Версия {{ version.version }} · {{ version.title }}</RouterLink
-        ><span class="muted small">{{
-          version.status === "published"
-            ? "Опубликована"
-            : version.status === "archived"
-              ? "Архив"
-              : "Черновик"
-        }}</span
-        ><span class="muted small">{{ version.version_notes }}</span>
-      </div>
-    </details>
-  </section>
   <div v-if="loading" class="loading">Загружаем курс…</div>
-  <form v-else id="course-form" @submit.prevent="save">
+  <form v-else-if="loaded" id="course-form" novalidate @submit.prevent="save">
     <div v-if="!editable" class="notice-box" role="status">
       Общий материал · только просмотр. Изменения доступны руководителю.
     </div>
-    <div class="editor-fieldset">
+    <fieldset class="editor-fieldset" :disabled="saving">
       <section class="panel">
         <h2>Основное</h2>
         <div class="field-grid">
@@ -409,7 +318,7 @@ async function publish() {
       </div>
       <section
         v-for="(module, mi) in form.modules"
-        :key="mi"
+        :key="module.key"
         class="editor-section"
       >
         <div class="editor-section-head">
@@ -425,7 +334,7 @@ async function publish() {
           </button>
         </div>
         <div class="field-grid">
-          <div class="field">
+          <div class="field span-2">
             <label :for="`module-${mi}-title`">Название модуля</label
             ><input
               :id="`module-${mi}-title`"
@@ -436,7 +345,7 @@ async function publish() {
               maxlength="50"
             />
           </div>
-          <div class="field">
+          <div class="field span-2">
             <MarkdownEditor
               :id="`module-${mi}-description`"
               v-model="module.description"
@@ -447,40 +356,11 @@ async function publish() {
             />
           </div>
         </div>
-        <div class="section-heading" style="margin-top: 20px">
-          <h3>Блоки</h3>
-        </div>
-        <div v-for="(block, bi) in module.blocks" :key="bi" class="nested-card">
-          <div class="editor-section-head">
-            <strong>Блок {{ bi + 1 }}</strong
-            ><button
-              class="text-button danger-text"
-              type="button"
-              v-if="!readOnly"
-              :disabled="!!uploads"
-              @click="module.blocks.splice(bi, 1)"
-            >
-              Удалить
-            </button>
-          </div>
-          <ContentEditor
-            :block="block"
-            :readonly="readOnly"
-            :id="`block-${mi}-${bi}`"
-            :subdivision-ids="form.subdivision_ids"
-            @busy="uploads += $event ? 1 : -1"
-          />
-        </div>
-        <div class="editor-tail-action">
-          <button
-            class="button small"
-            type="button"
-            v-if="!readOnly"
-            @click="module.blocks.push(newContentBlock())"
-          >
-            Добавить блок
-          </button>
-        </div>
+        <ContentBlocks
+          :id="`module-${mi}-block`" :blocks="module.blocks" :readonly="readOnly"
+          :busy="!!uploads" :subdivision-ids="form.subdivision_ids"
+          @busy="uploads += $event ? 1 : -1"
+        />
       </section>
       <div class="editor-tail-action">
         <button
@@ -492,12 +372,29 @@ async function publish() {
           Добавить модуль
         </button>
       </div>
-    </div>
+    </fieldset>
   </form>
+  <section v-if="id && loaded && !loading && !editing" class="panel course-linked-tests">
+    <div class="section-heading">
+      <h2>Связанные тесты</h2>
+      <RouterLink
+        v-if="editable && !closed" class="button small"
+        :to="{ path: '/exams/new', query: { course_id: id } }"
+      >Добавить тест</RouterLink>
+    </div>
+    <p v-if="!linkedTests.length" class="muted">У курса пока нет связанных тестов.</p>
+    <ul v-else>
+      <li v-for="test in linkedTests" :key="test.id">
+        <RouterLink class="link" :to="`/exams/${test.id}`">{{ test.title }}</RouterLink>
+        <span v-if="!test.is_active" class="muted small"> · Выключен</span>
+      </li>
+    </ul>
+  </section>
   <LearningPreview
     v-if="previewOpen"
     kind="course"
     :value="form"
+    :unsaved="editor.dirty.value"
     @close="previewOpen = false"
   />
 </template>

@@ -127,7 +127,7 @@ func (h *Handler) platformCreate(w http.ResponseWriter, r *http.Request) {
 		platformError(w, err)
 		return
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO lmsapp.auth_details(user_id,login,password_hash) VALUES($1,$2,$3)`, user, owner.Login, string(hash)); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO lmsapp.auth_details(user_id,login,password_hash,must_change_password) VALUES($1,$2,$3,true)`, user, owner.Login, string(hash)); err != nil {
 		platformError(w, err)
 		return
 	}

@@ -7,10 +7,16 @@ import (
 
 	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/adminapi"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
 	"github.com/google/uuid"
 )
 
-const reviewScope = ` AND EXISTS(SELECT 1 FROM lmsapp.users u WHERE u.organization_id=a.organization_id AND u.id=a.user_id AND (($2::uuid[] IS NULL AND u.role<>'super_admin') OR u.role='employee' AND u.subdivision_id=ANY($2::uuid[])))`
+var reviewScope = ` AND EXISTS(SELECT 1 FROM lmsapp.users u WHERE u.organization_id=a.organization_id AND u.id=a.user_id
+	AND (($2::uuid[] IS NULL AND u.role<>'super_admin') OR (
+		u.role='employee' AND u.subdivision_id=ANY($2::uuid[])
+		AND ` + resourcescope.InSubdivision("exam_subdivisions", "exam_id", "a.organization_id", "a.exam_id", "u.subdivision_id") + `
+		AND ` + resourcescope.InSubdivision("course_subdivisions", "course_id", "a.organization_id", "a.course_id", "u.subdivision_id") + `
+	)))`
 
 func reviewer(w http.ResponseWriter, r *http.Request) (coreauth.Principal, bool) {
 	p, ok := adminapi.Principal(r)

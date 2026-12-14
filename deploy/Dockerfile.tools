@@ -1,6 +1,8 @@
-FROM restic/restic:0.20.0 AS restic
-FROM migrate/migrate:v4.19.1 AS migrate
-FROM postgres:18.1-bookworm
+FROM restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a AS restic
+FROM migrate/migrate:v4.19.1@sha256:cc4ad8e19d66791e3689405d9a028ce6e9614f32032db14acda1469f7201d6e4 AS migrate
+FROM postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+ARG VERSION=development
+LABEL org.opencontainers.image.revision="${VERSION}"
 RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates openssh-client && rm -rf /var/lib/apt/lists/*
 COPY --from=restic /usr/bin/restic /usr/local/bin/restic
 COPY --from=migrate /usr/local/bin/migrate /usr/local/bin/migrate

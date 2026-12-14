@@ -2,12 +2,13 @@ package workforce
 
 import (
 	"context"
+	"net/http"
+	"strings"
+
 	auth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/adminapi"
 	pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool"
 	"github.com/google/uuid"
-	"net/http"
-	"strings"
 )
 
 type ProgramStep struct {
@@ -25,20 +26,21 @@ type ProgramInput struct {
 	BaseDate       string        `json:"base_date"`
 	RecurrenceDays *int          `json:"recurrence_days"`
 	IsActive       bool          `json:"is_active"`
-	PositionIDs    []uuid.UUID   `json:"position_ids"`
+	PositionNames  []string      `json:"position_names"`
 	Steps          []ProgramStep `json:"steps"`
 }
 
 func (v ProgramInput) validate() error {
-	if !titleOK(v.Title, 200) || len(v.Description) > 10000 || !validID(v.SubdivisionID) || v.Kind != "onboarding" && v.Kind != "recertification" || v.BaseDate != "hire" && v.BaseDate != "enrollment" || len(v.PositionIDs) > 100 || len(v.Steps) < 1 || len(v.Steps) > 100 || v.RecurrenceDays != nil && (*v.RecurrenceDays < 1 || *v.RecurrenceDays > 3650) {
+	if !titleOK(v.Title, 200) || len(v.Description) > 10000 || !validID(v.SubdivisionID) || v.Kind != "onboarding" && v.Kind != "recertification" || v.BaseDate != "hire" && v.BaseDate != "enrollment" || len(v.PositionNames) > 100 || len(v.Steps) < 1 || len(v.Steps) > 100 || v.RecurrenceDays != nil && (*v.RecurrenceDays < 1 || *v.RecurrenceDays > 3650) {
 		return errInvalid
 	}
-	seen := map[uuid.UUID]bool{}
-	for _, id := range v.PositionIDs {
-		if id == uuid.Nil || seen[id] {
-			return errInvalid
+	seen := make(map[string]bool, len(v.PositionNames))
+	for _, name := range v.PositionNames {
+		key := strings.ToLower(strings.TrimSpace(name))
+		if !titleOK(name, 50) || seen[key] {
+			return invalidf("position names must be distinct and contain 1 to 50 characters")
 		}
-		seen[id] = true
+		seen[key] = true
 	}
 	for _, s := range v.Steps {
 		if !titleOK(s.Title, 200) || !validID(s.CourseID) || !validID(s.ExamID) || (s.CourseID == nil) == (s.ExamID == nil) || s.OffsetDays < 0 || s.OffsetDays > 3650 || s.DueDays < 1 || s.DueDays > 3650 {
@@ -48,7 +50,50 @@ func (v ProgramInput) validate() error {
 	return nil
 }
 
-const programJSON = `to_jsonb(p)||jsonb_build_object('position_ids',COALESCE((SELECT jsonb_agg(position_id) FROM lmsapp.program_positions WHERE program_id=p.id),'[]'::jsonb),'steps',COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY ordinal) FROM lmsapp.program_steps s WHERE s.program_id=p.id),'[]'::jsonb),'enrollment_count',(SELECT count(*) FROM lmsapp.workforce_enrollments e JOIN lmsapp.users u ON u.id=e.user_id WHERE e.program_id=p.id AND ($2::uuid[] IS NULL OR u.subdivision_id=ANY($2))))`
+// Existing programs keep their original eligibility until their audience is
+// changed. New rules use the position already stored on the employee profile.
+const programPositionNames = `COALESCE(p.position_names, ARRAY(
+	SELECT DISTINCT ON (lower(btrim(j.name))) btrim(j.name)
+	FROM lmsapp.program_positions pp
+	JOIN lmsapp.job_positions j ON j.id=pp.position_id AND j.organization_id=pp.organization_id
+	WHERE pp.program_id=p.id AND pp.organization_id=p.organization_id
+	ORDER BY lower(btrim(j.name)),btrim(j.name)
+))`
+
+const matchesProgramPosition = `(CASE WHEN p.position_names IS NULL THEN
+	NOT EXISTS (SELECT 1 FROM lmsapp.program_positions pp WHERE pp.program_id=p.id)
+	OR EXISTS (
+		SELECT 1 FROM lmsapp.program_positions pp
+		JOIN lmsapp.position_memberships m ON m.organization_id=pp.organization_id AND m.position_id=pp.position_id
+		WHERE pp.program_id=p.id AND m.user_id=u.id
+	)
+	ELSE cardinality(p.position_names)=0 OR EXISTS (
+		SELECT 1 FROM unnest(p.position_names) AS selected(name)
+		WHERE lower(btrim(u.position))=lower(selected.name)
+	)
+END)`
+
+const programJSON = `to_jsonb(p)||jsonb_build_object(
+	'position_names',` + programPositionNames + `,
+	'steps',COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY ordinal) FROM lmsapp.program_steps s WHERE s.program_id=p.id),'[]'::jsonb),
+	'enrollment_count',(SELECT count(*) FROM lmsapp.workforce_enrollments e JOIN lmsapp.users u ON u.id=e.user_id WHERE e.program_id=p.id AND ($2::uuid[] IS NULL OR u.subdivision_id=ANY($2)))
+)`
+
+func sameProgramPositions(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	names := make(map[string]bool, len(a))
+	for _, name := range a {
+		names[strings.ToLower(strings.TrimSpace(name))] = true
+	}
+	for _, name := range b {
+		if !names[strings.ToLower(strings.TrimSpace(name))] {
+			return false
+		}
+	}
+	return true
+}
 
 func (h *Handler) programs(w http.ResponseWriter, r *http.Request) {
 	p, ok := identity(w, r)
@@ -98,6 +143,9 @@ func (h *Handler) saveProgram(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
+	for i := range v.PositionNames {
+		v.PositionNames[i] = strings.TrimSpace(v.PositionNames[i])
+	}
 	if !scopeAllowed(p, v.SubdivisionID) {
 		fail(w, errDenied)
 		return
@@ -119,39 +167,26 @@ func (h *Handler) saveProgram(w http.ResponseWriter, r *http.Request) {
 	id := uuid.New()
 	if r.Method == "PUT" {
 		id, e = pathID(r)
+		var currentNames []string
 		if e == nil {
-			var locked uuid.UUID
-			e = tx.QueryRow(ctx, `SELECT id FROM lmsapp.learning_programs WHERE organization_id=$1 AND id=$2 AND ($3::uuid[] IS NULL OR subdivision_id=ANY($3)) FOR UPDATE`, p.OrganizationID, id, p.ScopeIDs()).Scan(&locked)
+			e = tx.QueryRow(ctx, `SELECT `+programPositionNames+` FROM lmsapp.learning_programs p WHERE p.organization_id=$1 AND p.id=$2 AND ($3::uuid[] IS NULL OR p.subdivision_id=ANY($3)) FOR UPDATE OF p`, p.OrganizationID, id, p.ScopeIDs()).Scan(&currentNames)
 		}
 		if e != nil {
 			fail(w, e)
 			return
 		}
-		_, e = tx.Exec(ctx, `UPDATE lmsapp.learning_programs SET title=$3,description=$4,subdivision_id=$5,kind=$6,base_date=$7,recurrence_days=$8,is_active=$9,revision=revision+1 WHERE organization_id=$1 AND id=$2`, p.OrganizationID, id, strings.TrimSpace(v.Title), v.Description, v.SubdivisionID, v.Kind, v.BaseDate, v.RecurrenceDays, v.IsActive)
+		if sameProgramPositions(currentNames, v.PositionNames) {
+			v.PositionNames = nil
+		}
+		_, e = tx.Exec(ctx, `UPDATE lmsapp.learning_programs SET title=$3,description=$4,subdivision_id=$5,kind=$6,base_date=$7,recurrence_days=$8,is_active=$9,position_names=COALESCE($10::text[],position_names),revision=revision+1 WHERE organization_id=$1 AND id=$2`, p.OrganizationID, id, strings.TrimSpace(v.Title), v.Description, v.SubdivisionID, v.Kind, v.BaseDate, v.RecurrenceDays, v.IsActive, v.PositionNames)
 		if e == nil {
 			_, e = tx.Exec(ctx, `DELETE FROM lmsapp.program_steps WHERE program_id=$1`, id)
 		}
-		if e == nil {
-			_, e = tx.Exec(ctx, `DELETE FROM lmsapp.program_positions WHERE program_id=$1`, id)
-		}
 	} else {
-		_, e = tx.Exec(ctx, `INSERT INTO lmsapp.learning_programs(id,organization_id,title,description,subdivision_id,kind,base_date,recurrence_days,is_active) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, p.OrganizationID, strings.TrimSpace(v.Title), v.Description, v.SubdivisionID, v.Kind, v.BaseDate, v.RecurrenceDays, v.IsActive)
-	}
-	if e == nil {
-		for _, pos := range v.PositionIDs {
-			var active bool
-			e = tx.QueryRow(ctx, `SELECT is_active FROM lmsapp.job_positions WHERE organization_id=$1 AND id=$2`, p.OrganizationID, pos).Scan(&active)
-			if e == nil && !active {
-				e = errInvalid
-			}
-			if e != nil {
-				break
-			}
-			_, e = tx.Exec(ctx, `INSERT INTO lmsapp.program_positions(organization_id,program_id,position_id) VALUES($1,$2,$3)`, p.OrganizationID, id, pos)
-			if e != nil {
-				break
-			}
+		if v.PositionNames == nil {
+			v.PositionNames = []string{}
 		}
+		_, e = tx.Exec(ctx, `INSERT INTO lmsapp.learning_programs(id,organization_id,title,description,subdivision_id,kind,base_date,recurrence_days,is_active,position_names) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, id, p.OrganizationID, strings.TrimSpace(v.Title), v.Description, v.SubdivisionID, v.Kind, v.BaseDate, v.RecurrenceDays, v.IsActive, v.PositionNames)
 	}
 	if e == nil {
 		for i, s := range v.Steps {
@@ -177,7 +212,7 @@ func enrollTx(ctx context.Context, tx pool.Tx, org, program, user uuid.UUID) (uu
 	if err := tx.QueryRow(ctx, `SELECT id FROM lmsapp.learning_programs WHERE organization_id=$1 AND id=$2 FOR UPDATE`, org, program).Scan(&id); err != nil {
 		return uuid.Nil, err
 	}
-	e := tx.QueryRow(ctx, `WITH eligible AS(SELECT p.*,u.id uid,CASE WHEN p.base_date='hire' THEN COALESCE(u.hired_at::timestamptz,now()) ELSE now() END initial_anchor FROM lmsapp.learning_programs p JOIN lmsapp.users u ON u.organization_id=p.organization_id AND u.id=$3 JOIN lmsapp.organizations o ON o.id=u.organization_id JOIN lmsapp.subdivisions d ON d.id=u.subdivision_id LEFT JOIN lmsapp.position_memberships m ON m.user_id=u.id WHERE p.organization_id=$1 AND p.id=$2 AND p.is_active AND o.is_active AND o.archived_at IS NULL AND d.is_active AND d.archived_at IS NULL AND u.role='employee' AND u.status IN('active','training') AND u.archived_at IS NULL AND (p.subdivision_id IS NULL OR p.subdivision_id=u.subdivision_id) AND (NOT EXISTS(SELECT 1 FROM lmsapp.program_positions WHERE program_id=p.id) OR EXISTS(SELECT 1 FROM lmsapp.program_positions WHERE program_id=p.id AND position_id=m.position_id))), candidate AS(SELECT e.*,last.cycle last_cycle,last.anchor_at last_anchor FROM eligible e LEFT JOIN LATERAL(SELECT cycle,anchor_at FROM lmsapp.workforce_enrollments WHERE program_id=e.id AND user_id=e.uid ORDER BY cycle DESC LIMIT 1)last ON true), inserted AS(INSERT INTO lmsapp.workforce_enrollments(organization_id,program_id,user_id,cycle,program_revision,title,anchor_at) SELECT $1,$2,$3,COALESCE(last_cycle+1,1),revision,title,CASE WHEN last_cycle IS NULL THEN initial_anchor ELSE greatest(last_anchor+make_interval(days=>recurrence_days),now()) END FROM candidate WHERE last_cycle IS NULL OR recurrence_days IS NOT NULL AND last_anchor+make_interval(days=>recurrence_days)<=now() ON CONFLICT(program_id,user_id,cycle) DO NOTHING RETURNING id) SELECT id FROM (SELECT id,0 priority,2147483647 cycle FROM inserted UNION ALL SELECT id,1 priority,cycle FROM lmsapp.workforce_enrollments WHERE organization_id=$1 AND program_id=$2 AND user_id=$3 AND EXISTS(SELECT 1 FROM eligible) ORDER BY priority,cycle DESC LIMIT 1) picked`, org, program, user).Scan(&id)
+	e := tx.QueryRow(ctx, `WITH eligible AS(SELECT p.*,u.id uid,CASE WHEN p.base_date='hire' THEN COALESCE(u.hired_at::timestamptz,now()) ELSE now() END initial_anchor FROM lmsapp.learning_programs p JOIN lmsapp.users u ON u.organization_id=p.organization_id AND u.id=$3 JOIN lmsapp.organizations o ON o.id=u.organization_id JOIN lmsapp.subdivisions d ON d.id=u.subdivision_id WHERE p.organization_id=$1 AND p.id=$2 AND p.is_active AND o.is_active AND o.archived_at IS NULL AND d.is_active AND d.archived_at IS NULL AND u.role='employee' AND u.status IN('active','training') AND u.archived_at IS NULL AND (p.subdivision_id IS NULL OR p.subdivision_id=u.subdivision_id) AND `+matchesProgramPosition+`), candidate AS(SELECT e.*,last.cycle last_cycle,last.anchor_at last_anchor FROM eligible e LEFT JOIN LATERAL(SELECT cycle,anchor_at FROM lmsapp.workforce_enrollments WHERE program_id=e.id AND user_id=e.uid ORDER BY cycle DESC LIMIT 1)last ON true), inserted AS(INSERT INTO lmsapp.workforce_enrollments(organization_id,program_id,user_id,cycle,program_revision,title,anchor_at) SELECT $1,$2,$3,COALESCE(last_cycle+1,1),revision,title,CASE WHEN last_cycle IS NULL THEN initial_anchor ELSE greatest(last_anchor+make_interval(days=>recurrence_days),now()) END FROM candidate WHERE last_cycle IS NULL OR recurrence_days IS NOT NULL AND last_anchor+make_interval(days=>recurrence_days)<=now() ON CONFLICT(program_id,user_id,cycle) DO NOTHING RETURNING id) SELECT id FROM (SELECT id,0 priority,2147483647 cycle FROM inserted UNION ALL SELECT id,1 priority,cycle FROM lmsapp.workforce_enrollments WHERE organization_id=$1 AND program_id=$2 AND user_id=$3 AND EXISTS(SELECT 1 FROM eligible) ORDER BY priority,cycle DESC LIMIT 1) picked`, org, program, user).Scan(&id)
 	if e != nil {
 		return id, e
 	}

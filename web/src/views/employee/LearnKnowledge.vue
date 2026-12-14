@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { ref } from "vue";
 import { RouterLink } from "vue-router";
 import { usePreferences } from "../../preferences";
 import { usePage } from "../../employee/usePage";
@@ -54,14 +53,6 @@ const { items, total, loading, error, load } = usePage(
         }}<span v-if="item.item_count != null">
           · {{ item.item_count }} материалов</span
         >
-      </p>
-      <p class="small" :class="item.acknowledged_at ? 'muted' : 'danger-text'">
-        Версия {{ item.version }} ·
-        {{
-          item.acknowledged_at
-            ? "Ознакомление подтверждено"
-            : "Требуется ознакомление"
-        }}
       </p>
       <span class="link small">Открыть коллекцию →</span></RouterLink
     ><EmployeePagination :page="page" :total="total" @change="load"

@@ -30,6 +30,7 @@ func (h *Handler) Routes() []core_http_server.Route {
 		{Method: http.MethodGet, Path: "/admin/assignments", Handler: h.List},
 		{Method: http.MethodPost, Path: "/admin/assignments", Handler: h.Create},
 		{Method: http.MethodPost, Path: "/admin/assignments/{id}/cancel", Handler: h.Cancel},
+		{Method: http.MethodDelete, Path: "/admin/assignments/{id}", Handler: h.Delete},
 	}
 }
 
@@ -310,7 +311,42 @@ func (h *Handler) Cancel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, item)
 }
 
-const assignmentScope = ` AND (NOT $2::boolean OR a.subdivision_id=ANY($3::uuid[]) OR EXISTS(SELECT 1 FROM lmsapp.users target WHERE target.organization_id=a.organization_id AND target.id=a.user_id AND target.subdivision_id=ANY($3::uuid[])))`
+func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
+	p, ok := adminPrincipal(w, r)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil || id == uuid.Nil {
+		writeError(w, 400, "invalid assignment id")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
+	defer cancel()
+	// Retain the assignment ID for enrollment steps that refer to it.
+	tag, err := h.pool.Exec(ctx, `UPDATE lmsapp.course_assignments a SET deleted_at=now() WHERE a.organization_id=$1 AND a.id=$4 AND a.status='cancelled'`+assignmentScope, p.OrganizationID, p.Role == "admin", p.ScopeIDs(), id)
+	if err != nil {
+		slog.Error("delete assignment", "error", err)
+		writeError(w, 500, "internal server error")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		var exists bool
+		err := h.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.course_assignments a WHERE a.organization_id=$1 AND a.id=$4`+assignmentScope+`)`, p.OrganizationID, p.Role == "admin", p.ScopeIDs(), id).Scan(&exists)
+		if err != nil {
+			slog.Error("load assignment for deletion", "error", err)
+			writeError(w, 500, "internal server error")
+		} else if exists {
+			writeError(w, 409, "cancel assignment before deleting it")
+		} else {
+			writeError(w, 404, "assignment not found")
+		}
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+const assignmentScope = ` AND a.deleted_at IS NULL AND (NOT $2::boolean OR a.subdivision_id=ANY($3::uuid[]) OR EXISTS(SELECT 1 FROM lmsapp.users target WHERE target.organization_id=a.organization_id AND target.id=a.user_id AND target.subdivision_id=ANY($3::uuid[])))`
 const assignmentSelect = `
  SELECT a.id::text,a.course_id::text,COALESCE(c.title,''),
  CASE WHEN a.user_id IS NOT NULL THEN 'user' WHEN a.subdivision_id IS NOT NULL THEN 'subdivision' ELSE 'organization' END,

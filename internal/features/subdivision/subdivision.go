@@ -17,9 +17,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-type Handler struct{ pool core_postgres_pool.Pool }
+type Handler struct {
+	pool core_postgres_pool.TransactionalPool
+}
 
-func NewHandler(pool core_postgres_pool.Pool) *Handler { return &Handler{pool: pool} }
+func NewHandler(pool core_postgres_pool.TransactionalPool) *Handler { return &Handler{pool: pool} }
 func (h *Handler) Routes() []core_http_server.Route {
 	return []core_http_server.Route{
 		{Method: http.MethodPost, Path: "/admin/subdivisions", Handler: h.Create},
@@ -204,19 +206,98 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		adminapi.Error(w, http.StatusBadRequest, "invalid id")
 		return
 	}
+	var moveTo uuid.UUID
+	if raw := r.URL.Query().Get("move_to"); raw != "" {
+		moveTo, err = uuid.Parse(raw)
+		if err != nil || moveTo == uuid.Nil || moveTo == id {
+			adminapi.Error(w, http.StatusBadRequest, "invalid destination subdivision")
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	// Keep active users attached to an active subdivision.
-	tag, err := h.pool.Exec(ctx, `UPDATE lmsapp.subdivisions s SET is_active=false,archived_at=now() WHERE s.id=$1 AND s.organization_id=$2 AND s.archived_at IS NULL AND NOT EXISTS(SELECT 1 FROM lmsapp.users u WHERE u.subdivision_id=s.id AND u.organization_id=$2 AND u.archived_at IS NULL) AND NOT EXISTS(SELECT 1 FROM lmsapp.admin_subdivisions a JOIN lmsapp.users u ON u.id=a.user_id AND u.organization_id=a.organization_id WHERE a.organization_id=$2 AND a.subdivision_id=s.id AND u.archived_at IS NULL)`, id, p.OrganizationID)
+	tx, err := h.pool.Begin(ctx)
 	if err != nil {
 		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
 		return
 	}
-	if tag.RowsAffected() == 0 {
-		adminapi.Error(w, http.StatusConflict, "subdivision not found or still in use")
+	defer tx.Rollback(ctx)
+
+	// Employee creation, transfer and restoration take the same organization lock.
+	var orgID uuid.UUID
+	if err = tx.QueryRow(ctx, `SELECT id FROM lmsapp.organizations WHERE id=$1 FOR UPDATE`, p.OrganizationID).Scan(&orgID); err != nil {
+		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
+		return
+	}
+	var active bool
+	err = tx.QueryRow(ctx, `SELECT is_active FROM lmsapp.subdivisions WHERE id=$1 AND organization_id=$2 FOR UPDATE`, id, orgID).Scan(&active)
+	if errors.Is(err, core_postgres_pool.ErrNoRows) {
+		adminapi.Error(w, http.StatusNotFound, "subdivision not found")
+		return
+	}
+	if err != nil {
+		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
+		return
+	}
+	if !active {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	var inUse bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM lmsapp.users u WHERE u.organization_id=$1 AND u.archived_at IS NULL
+		AND (u.subdivision_id=$2 OR EXISTS (
+			SELECT 1 FROM lmsapp.admin_subdivisions a
+			WHERE a.organization_id=u.organization_id AND a.user_id=u.id AND a.subdivision_id=$2
+		)))`, orgID, id).Scan(&inUse)
+	if err != nil {
+		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
+		return
+	}
+	if inUse && moveTo == uuid.Nil {
+		adminapi.Error(w, http.StatusConflict, "choose an active subdivision before archiving")
+		return
+	}
+	if inUse {
+		if err = resourcescope.Validate(ctx, tx, p, []uuid.UUID{moveTo}); errors.Is(err, resourcescope.ErrInvalid) {
+			adminapi.Error(w, http.StatusBadRequest, "invalid destination subdivision")
+			return
+		}
+		if err != nil || moveAccounts(ctx, tx, orgID, id, moveTo) != nil {
+			adminapi.Error(w, http.StatusServiceUnavailable, "could not move accounts")
+			return
+		}
+	}
+
+	if _, err = tx.Exec(ctx, `UPDATE lmsapp.subdivisions SET is_active=false,archived_at=now() WHERE id=$1 AND organization_id=$2`, id, orgID); err != nil {
+		adminapi.Error(w, http.StatusServiceUnavailable, "could not archive subdivision")
+		return
+	}
+	if err = tx.Commit(ctx); err != nil {
+		adminapi.Error(w, http.StatusServiceUnavailable, "could not archive subdivision")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func moveAccounts(ctx context.Context, tx core_postgres_pool.Tx, org, from, to uuid.UUID) error {
+	// Move an administrator's primary scope with their account. Administrators
+	// based elsewhere lose the archived scope and retain their existing scopes.
+	if _, err := tx.Exec(ctx, `INSERT INTO lmsapp.admin_subdivisions(organization_id,user_id,subdivision_id)
+		SELECT organization_id,id,$3 FROM lmsapp.users
+		WHERE organization_id=$1 AND subdivision_id=$2 AND role='admin' AND archived_at IS NULL
+		ON CONFLICT DO NOTHING`, org, from, to); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM lmsapp.admin_subdivisions a USING lmsapp.users u
+		WHERE a.organization_id=$1 AND a.subdivision_id=$2
+		AND u.id=a.user_id AND u.organization_id=a.organization_id AND u.archived_at IS NULL`, org, from); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE lmsapp.users SET subdivision_id=$3
+		WHERE organization_id=$1 AND subdivision_id=$2 AND archived_at IS NULL`, org, from, to)
+	return err
 }
 
 func (h *Handler) Restore(w http.ResponseWriter, r *http.Request) {

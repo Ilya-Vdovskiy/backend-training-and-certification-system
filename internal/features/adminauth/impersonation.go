@@ -60,7 +60,12 @@ func (h *Handler) Impersonate(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Header.Get("Authorization") == "" {
 		if original, ok := h.CookieToken(r); ok {
-			h.setCookie(w, PlatformCookie, original, h.ttl)
+			var expires time.Time
+			if err := h.pool.QueryRow(ctx, `SELECT expires_at FROM lmsapp.user_sessions WHERE id=$1 AND revoked_at IS NULL AND expires_at>now()`, p.SessionID).Scan(&expires); err != nil {
+				adminapi.Error(w, 503, "original session unavailable")
+				return
+			}
+			h.setCookie(w, PlatformCookie, original, time.Until(expires))
 			h.setCookie(w, SessionCookie, token, ttl)
 			adminapi.JSON(w, 200, map[string]any{"expires_in": int64(ttl.Seconds())})
 			return
@@ -81,6 +86,10 @@ func (h *Handler) ReturnToPlatform(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	operator, err := h.VerifyToken(r.Context(), original.Value)
+	if errors.Is(err, coreauth.ErrStorageUnavailable) {
+		adminapi.Error(w, http.StatusServiceUnavailable, "service unavailable")
+		return
+	}
 	if err != nil || operator.Role != "super_admin" || operator.ActorID != uuid.Nil {
 		h.clearCookie(w, SessionCookie)
 		h.clearCookie(w, PlatformCookie)
@@ -99,8 +108,13 @@ func (h *Handler) ReturnToPlatform(w http.ResponseWriter, r *http.Request) {
 	var expires time.Time
 	ctx, cancel := context.WithTimeout(r.Context(), h.pool.OpTimeout())
 	defer cancel()
-	if h.pool.QueryRow(ctx, `SELECT expires_at FROM lmsapp.user_sessions WHERE id=$1 AND revoked_at IS NULL`, operator.SessionID).Scan(&expires) != nil {
+	err = h.pool.QueryRow(ctx, `SELECT expires_at FROM lmsapp.user_sessions WHERE id=$1 AND revoked_at IS NULL AND expires_at>now()`, operator.SessionID).Scan(&expires)
+	if errors.Is(err, pool.ErrNoRows) {
 		adminapi.Error(w, 401, "original session expired")
+		return
+	}
+	if err != nil {
+		adminapi.Error(w, 503, "service unavailable")
 		return
 	}
 	h.setCookie(w, SessionCookie, original.Value, time.Until(expires))

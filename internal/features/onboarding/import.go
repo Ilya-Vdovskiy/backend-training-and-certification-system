@@ -1,92 +1,77 @@
 package onboarding
 
 import (
+	"context"
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/csv"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/adminapi"
-	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/resourcescope"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/user"
+	pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
-
-const csvHeader = "last_name,first_name,email,login,subdivision_id,role,status,position"
 
 type rowError struct {
 	Row     int    `json:"row"`
 	Message string `json:"message"`
 }
-type importReport struct {
-	Valid        bool        `json:"valid"`
-	DryRun       bool        `json:"dry_run"`
-	Count        int         `json:"count"`
-	Imported     int         `json:"imported"`
-	Errors       []rowError  `json:"errors"`
-	Confirmation string      `json:"confirmation,omitempty"`
-	UserIDs      []uuid.UUID `json:"user_ids,omitempty"`
+
+type importInvitation struct {
+	FirstName  string    `json:"first_name"`
+	LastName   string    `json:"last_name"`
+	Login      string    `json:"login"`
+	AcceptPath string    `json:"accept_path"`
+	ExpiresAt  time.Time `json:"expires_at"`
 }
 
-func parseCSV(raw string, p coreauth.Principal) ([]user.BulkRecord, []rowError) {
-	records := []user.BulkRecord{}
-	errs := []rowError{}
-	if len(raw) > 512*1024 {
-		return records, []rowError{{0, "Файл должен быть меньше 512 КБ."}}
-	}
-	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(raw, "\ufeff")))
-	reader.FieldsPerRecord = 8
-	header, err := reader.Read()
-	if err != nil || strings.Join(header, ",") != csvHeader {
-		return records, []rowError{{1, "Заголовок не совпадает с шаблоном CSV."}}
-	}
-	emails, logins := map[string]bool{}, map[string]bool{}
-	for row := 2; ; row++ {
-		fields, err := reader.Read()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if row > 501 {
-			errs = append(errs, rowError{row, "Не более 500 сотрудников в одном файле."})
-			break
-		}
-		if err != nil {
-			errs = append(errs, rowError{row, "Неверный формат строки CSV."})
-			if len(errs) > 50 {
-				break
-			}
-			continue
-		}
-		for i := range fields {
-			fields[i] = strings.TrimSpace(fields[i])
-		}
-		id, _ := uuid.Parse(fields[4])
-		v := user.BulkRecord{LastName: fields[0], FirstName: fields[1], Email: strings.ToLower(fields[2]), Login: strings.ToLower(fields[3]), SubdivisionID: id, Role: fields[5], Status: fields[6], Position: fields[7]}
-		if !v.Valid(p) {
-			errs = append(errs, rowError{row, "Проверьте имя, фамилию, email, логин, должность, роль, статус и доступ к подразделению."})
-		}
-		if emails[v.Email] || logins[v.Login] {
-			errs = append(errs, rowError{row, "Email или логин повторяются в файле."})
-		}
-		emails[v.Email] = true
-		logins[v.Login] = true
-		records = append(records, v)
-	}
-	if len(records) == 0 && len(errs) == 0 {
-		errs = append(errs, rowError{2, "Добавьте хотя бы одного сотрудника."})
-	}
-	return records, errs
+type importReport struct {
+	Valid        bool               `json:"valid"`
+	DryRun       bool               `json:"dry_run"`
+	Count        int                `json:"count"`
+	Imported     int                `json:"imported"`
+	Errors       []rowError         `json:"errors"`
+	Confirmation string             `json:"confirmation,omitempty"`
+	UserIDs      []uuid.UUID        `json:"user_ids,omitempty"`
+	Invitations  []importInvitation `json:"invitations,omitempty"`
 }
-func importConfirmation(raw string, p coreauth.Principal) string {
-	sum := sha256.Sum256([]byte(p.OrganizationID.String() + "\n" + p.UserID.String() + "\n" + raw))
-	return hex.EncodeToString(sum[:])
+
+func importConfirmation(raw string, p coreauth.Principal, nonce string) string {
+	sum := sha256.Sum256([]byte(nonce + "\n" + p.OrganizationID.String() + "\n" + p.UserID.String() + "\n" + raw))
+	return nonce + "." + hex.EncodeToString(sum[:])
 }
+
+func validConfirmation(raw string, p coreauth.Principal, confirmation string) bool {
+	nonce, _, found := strings.Cut(confirmation, ".")
+	_, valid := hashToken(nonce)
+	return found && valid && confirmation == importConfirmation(raw, p, nonce)
+}
+
+// The random preview confirmation lets a retry reconstruct the same invitation
+// links. The database only stores each token's hash, as for earlier invitations.
+func importTokens(confirmation string, count int) (tokens []string, hashes [][]byte) {
+	tokens = make([]string, count)
+	hashes = make([][]byte, count)
+	for i := range tokens {
+		mac := hmac.New(sha256.New, []byte(confirmation))
+		_, _ = io.WriteString(mac, "employee-import-invitation:"+strconv.Itoa(i))
+		tokens[i] = base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+		hashes[i], _ = hashToken(tokens[i])
+	}
+	return tokens, hashes
+}
+
 func (h *Handler) Template(w http.ResponseWriter, r *http.Request) {
 	if _, ok := manager(r); !ok {
 		adminapi.Error(w, 403, "forbidden")
@@ -95,8 +80,14 @@ func (h *Handler) Template(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="people-template.csv"`)
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = io.WriteString(w, csvHeader+"\n")
+	_, _ = io.WriteString(w, "\ufeff")
+	writer := csv.NewWriter(w)
+	writer.Comma = ';'
+	writer.UseCRLF = true
+	_ = writer.Write(csvHeader)
+	writer.Flush()
 }
+
 func (h *Handler) Import(w http.ResponseWriter, r *http.Request) {
 	p, ok := manager(r)
 	if !ok {
@@ -112,14 +103,14 @@ func (h *Handler) Import(w http.ResponseWriter, r *http.Request) {
 		adminapi.Error(w, 400, "invalid request")
 		return
 	}
-	records, errs := parseCSV(body.CSV, p)
-	report := importReport{DryRun: body.DryRun, Count: len(records), Errors: errs}
-	if len(errs) > 0 {
+	rows, rowErrors := parseCSV(body.CSV)
+	report := importReport{DryRun: body.DryRun, Count: len(rows), Errors: rowErrors}
+	if len(rowErrors) > 0 {
 		adminapi.JSON(w, 200, report)
 		return
 	}
-	if !body.DryRun && body.Confirmation != importConfirmation(body.CSV, p) {
-		adminapi.Error(w, 409, "validate this CSV before confirming import")
+	if !body.DryRun && !validConfirmation(body.CSV, p, body.Confirmation) {
+		adminapi.Error(w, 409, "Сначала проверьте этот файл перед импортом.")
 		return
 	}
 	ctx, cancel := h.ctx(r)
@@ -130,71 +121,197 @@ func (h *Handler) Import(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	var org uuid.UUID
-	if tx.QueryRow(ctx, `SELECT id FROM lmsapp.organizations WHERE id=$1 AND is_active AND archived_at IS NULL FOR UPDATE`, p.OrganizationID).Scan(&org) != nil {
-		adminapi.Error(w, 409, "organization unavailable")
+	if err = lockOrganization(ctx, tx, p); err != nil {
+		if errors.Is(err, pool.ErrNoRows) {
+			adminapi.Error(w, 409, "organization unavailable")
+		} else {
+			adminapi.Error(w, 503, "service unavailable")
+		}
 		return
 	}
-	var capacity, occupied int
-	if err = tx.QueryRow(ctx, `SELECT max_users,(SELECT count(*) FROM lmsapp.users WHERE organization_id=$1 AND role<>'super_admin' AND archived_at IS NULL AND status<>'archived') FROM lmsapp.organization_limits WHERE organization_id=$1`, p.OrganizationID).Scan(&capacity, &occupied); err != nil {
+	var activeManager bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.users
+		WHERE id=$1 AND organization_id=$2 AND role::text=$3 AND status='active' AND archived_at IS NULL)`, p.UserID, p.OrganizationID, p.Role).Scan(&activeManager); err != nil {
 		adminapi.Error(w, 503, "service unavailable")
 		return
 	}
-	for i := range records {
-		if occupied+i >= capacity {
-			report.Errors = append(report.Errors, rowError{i + 2, "Превышен лимит сотрудников организации."})
-		}
+	if !activeManager {
+		adminapi.Error(w, 403, "forbidden")
+		return
 	}
-	for i, v := range records {
-		if resourcescope.Validate(ctx, tx, p, []uuid.UUID{v.SubdivisionID}) != nil {
-			report.Errors = append(report.Errors, rowError{i + 2, "Подразделение не существует или недоступно."})
-			continue
-		}
-		var exists bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.users WHERE lower(email)=lower($1)) OR EXISTS(SELECT 1 FROM lmsapp.auth_details WHERE lower(login)=lower($2))`, v.Email, v.Login).Scan(&exists); err != nil {
-			adminapi.Error(w, 503, "service unavailable")
+	var tokens []string
+	var hashes [][]byte
+	if !body.DryRun {
+		tokens, hashes = importTokens(body.Confirmation, len(rows))
+		if replayImport(ctx, tx, w, p, tokens, hashes, &report) {
 			return
 		}
-		if exists {
-			report.Errors = append(report.Errors, rowError{i + 2, "Email или логин уже используются."})
-		}
+	}
+	if err = checkImport(ctx, tx, p, rows, &report); err != nil {
+		adminapi.Error(w, 503, "service unavailable")
+		return
 	}
 	if len(report.Errors) > 0 {
 		adminapi.JSON(w, 200, report)
 		return
 	}
-	report.Valid = true
 	if body.DryRun {
-		report.Confirmation = importConfirmation(body.CSV, p)
+		nonce, _, err := secret()
+		if err != nil {
+			adminapi.Error(w, 503, "service unavailable")
+			return
+		}
+		report.Valid = true
+		report.Confirmation = importConfirmation(body.CSV, p, nonce)
 		adminapi.JSON(w, 200, report)
 		return
 	}
-	token, _, err := secret()
+	commitImport(ctx, tx, w, p, rows, tokens, hashes, &report)
+}
+
+func replayImport(ctx context.Context, tx pool.Tx, w http.ResponseWriter, p coreauth.Principal, tokens []string, hashes [][]byte, report *importReport) bool {
+	records, err := tx.Query(ctx, `SELECT input.ordinality,u.id,u.first_name,u.last_name,a.login,i.expires_at,
+		(p.role='owner' OR EXISTS(SELECT 1 FROM lmsapp.admin_subdivisions s
+		 WHERE s.organization_id=i.organization_id AND s.user_id=p.id AND s.subdivision_id=u.subdivision_id))
+		FROM unnest($3::bytea[]) WITH ORDINALITY AS input(hash,ordinality)
+		JOIN lmsapp.user_invitations i ON i.token_hash=input.hash
+		JOIN lmsapp.users u ON u.id=i.user_id AND u.organization_id=i.organization_id
+		JOIN lmsapp.auth_details a ON a.user_id=u.id
+		JOIN lmsapp.users p ON p.id=i.created_by
+		WHERE i.organization_id=$1 AND i.created_by=$2 ORDER BY input.ordinality`, p.OrganizationID, p.UserID, hashes)
 	if err != nil {
 		adminapi.Error(w, 503, "service unavailable")
-		return
+		return true
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(token), 12)
-	if err != nil {
+	defer records.Close()
+	canRead := true
+	for records.Next() {
+		var ordinal int
+		var id uuid.UUID
+		var item importInvitation
+		var permitted bool
+		if err := records.Scan(&ordinal, &id, &item.FirstName, &item.LastName, &item.Login, &item.ExpiresAt, &permitted); err != nil || ordinal < 1 || ordinal > len(tokens) {
+			adminapi.Error(w, 503, "service unavailable")
+			return true
+		}
+		canRead = canRead && permitted
+		item.AcceptPath = "/invite#token=" + tokens[ordinal-1]
+		report.Invitations = append(report.Invitations, item)
+		report.UserIDs = append(report.UserIDs, id)
+	}
+	if err := records.Err(); err != nil {
 		adminapi.Error(w, 503, "service unavailable")
-		return
+		return true
 	}
-	for i, v := range records {
-		id, e := user.InsertBulk(ctx, tx, p, v, string(hash))
-		if e != nil {
-			if status := dbStatus(e); status == 409 {
-				adminapi.JSON(w, 409, importReport{Count: len(records), Errors: []rowError{{i + 2, "Превышен лимит сотрудников или email/логин уже используется. Ни одна строка не импортирована."}}})
-				return
+	if len(report.UserIDs) == 0 {
+		return false
+	}
+	if len(report.UserIDs) != report.Count || !canRead {
+		adminapi.Error(w, 409, "Файл уже импортирован. Часть записей или ссылок больше недоступна.")
+		return true
+	}
+	report.Valid = true
+	report.Imported = report.Count
+	adminapi.JSON(w, 201, report)
+	return true
+}
+
+func checkImport(ctx context.Context, tx pool.Tx, p coreauth.Principal, rows []importRow, report *importReport) error {
+	var capacity, occupied int
+	if err := tx.QueryRow(ctx, `SELECT max_users,(SELECT count(*) FROM lmsapp.users WHERE organization_id=$1 AND role<>'super_admin' AND archived_at IS NULL AND status<>'archived') FROM lmsapp.organization_limits WHERE organization_id=$1`, p.OrganizationID).Scan(&capacity, &occupied); err != nil {
+		return err
+	}
+	departments := map[string][]uuid.UUID{}
+	d, err := tx.Query(ctx, `SELECT d.id,d.name FROM lmsapp.subdivisions d
+		WHERE d.organization_id=$1 AND d.is_active AND d.archived_at IS NULL AND ($2='owner' OR EXISTS(
+		 SELECT 1 FROM lmsapp.admin_subdivisions s WHERE s.organization_id=d.organization_id AND s.user_id=$3 AND s.subdivision_id=d.id))`, p.OrganizationID, p.Role, p.UserID)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	for d.Next() {
+		var id uuid.UUID
+		var name string
+		if err = d.Scan(&id, &name); err != nil {
+			return err
+		}
+		name = strings.ToLower(strings.TrimSpace(name))
+		departments[name] = append(departments[name], id)
+	}
+	if err = d.Err(); err != nil {
+		return err
+	}
+	d.Close()
+	for i := range rows {
+		r := &rows[i]
+		if occupied+i >= capacity {
+			report.Errors = append(report.Errors, rowError{r.Line, "Превышен лимит сотрудников организации."})
+		}
+		ids := departments[strings.ToLower(r.Subdivision)]
+		if len(ids) != 1 {
+			report.Errors = append(report.Errors, rowError{r.Line, "Укажите одно точное название доступного подразделения."})
+			continue
+		}
+		r.User.SubdivisionID = ids[0]
+		if !r.User.Valid(p) {
+			report.Errors = append(report.Errors, rowError{r.Line, "Проверьте длину имени, фамилии и должности, формат почты, телефона и контактов."})
+			continue
+		}
+		if r.User.Email != "" {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lmsapp.users WHERE lower(email)=lower($1))`, r.User.Email).Scan(&exists); err != nil {
+				return err
 			}
-			adminapi.Error(w, dbStatus(e), fmt.Sprintf("could not import row %d", i+2))
+			if exists {
+				report.Errors = append(report.Errors, rowError{r.Line, "Почта уже используется."})
+			}
+		}
+	}
+	return nil
+}
+
+func commitImport(ctx context.Context, tx pool.Tx, w http.ResponseWriter, p coreauth.Principal, rows []importRow, tokens []string, hashes [][]byte, report *importReport) {
+	initialSecret, _, err := secret()
+	if err != nil {
+		adminapi.Error(w, 503, "service unavailable")
+		return
+	}
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(initialSecret), 12)
+	if err != nil {
+		adminapi.Error(w, 503, "service unavailable")
+		return
+	}
+	// The initial password is never output. Only invitation acceptance sets a usable password.
+	expires := time.Now().Add(72 * time.Hour).Truncate(time.Microsecond)
+	nextSuffix := map[string]int{}
+	for i, row := range rows {
+		v := row.User
+		id, login, suffix, err := user.InsertBulk(ctx, tx, p, v, string(passwordHash), max(1, nextSuffix[v.Login]))
+		if err == nil {
+			_, err = tx.Exec(ctx, `INSERT INTO lmsapp.user_invitations(organization_id,user_id,created_by,user_revision,token_hash,expires_at)
+				SELECT organization_id,id,$2,security_revision,$3,$4 FROM lmsapp.users WHERE id=$1`, id, p.UserID, hashes[i], expires)
+		}
+		if err != nil {
+			status := dbStatus(err)
+			if status == 409 || errors.Is(err, user.ErrBulkLoginUnavailable) {
+				adminapi.JSON(w, 409, importReport{Count: len(rows), Errors: []rowError{{row.Line, "Превышен лимит сотрудников или почта уже используется. Ни одна строка не импортирована."}}})
+			} else {
+				adminapi.Error(w, status, fmt.Sprintf("Не удалось импортировать строку %d.", row.Line))
+			}
 			return
 		}
+		nextSuffix[v.Login] = suffix
 		report.UserIDs = append(report.UserIDs, id)
+		report.Invitations = append(report.Invitations, importInvitation{
+			FirstName: v.FirstName, LastName: v.LastName, Login: login,
+			AcceptPath: "/invite#token=" + tokens[i], ExpiresAt: expires,
+		})
 	}
 	if err = tx.Commit(ctx); err != nil {
 		adminapi.Error(w, dbStatus(err), "could not import users")
 		return
 	}
-	report.Imported = len(records)
+	report.Valid = true
+	report.Imported = len(rows)
 	adminapi.JSON(w, 201, report)
 }

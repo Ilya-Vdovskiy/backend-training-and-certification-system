@@ -30,12 +30,28 @@
   background: var(--active);
   color: var(--text);
 }
-.markdown-editor textarea {
-  line-height: 1.65;
-  min-height: 130px;
+.markdown-editor .markdown-input {
+  position: relative;
+  min-height: calc(20px + var(--editor-rows, 5) * 1.65em);
+  height: auto;
+  cursor: text;
 }
-.markdown-editor-compact textarea {
-  min-height: 68px;
+.markdown-editor .markdown-input:focus {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.markdown-input[data-empty="true"]:not(:focus)::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  color: var(--muted);
+  pointer-events: none;
+}
+.markdown-input > :last-child {
+  margin-bottom: 0;
+}
+.was-validated .markdown-editor:has(> .validation-anchor:invalid) .markdown-input {
+  border-color: var(--negative);
 }
 .markdown-inline-preview {
   padding: 15px 16px;
@@ -269,7 +285,7 @@
   gap: 12px;
   margin-bottom: 10px;
 }
-.was-validated .markdown-editor:has(> textarea:invalid) > label {
+.was-validated .markdown-editor:has(> .validation-anchor:invalid) > label {
   color: var(--negative);
 }
 @media (max-width: 760px) {
@@ -306,4 +322,33 @@
 .exam-option-editor {
   flex: 1;
   min-width: 0;
+}
+
+.content-blocks-heading {
+  margin-top: 20px;
+}
+.editor-block-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.editor-block-actions .danger-text {
+  margin-left: 6px;
+}
+.editor-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+.editor-title h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.course-linked-tests {
+  margin-top: 24px;
+}
+.course-linked-tests li + li {
+  margin-top: 6px;
 }

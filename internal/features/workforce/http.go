@@ -33,15 +33,15 @@ func (h *Handler) SetMaterialRecorder(recorder func(context.Context, pool.Tx, au
 
 func (h *Handler) Routes() []server.Route {
 	return []server.Route{
-		{Method: "GET", Path: "/admin/positions", Handler: h.positions}, {Method: "POST", Path: "/admin/positions", Handler: h.savePosition}, {Method: "PUT", Path: "/admin/positions/{id}", Handler: h.savePosition},
-		{Method: "GET", Path: "/admin/position-memberships", Handler: h.memberships}, {Method: "PUT", Path: "/admin/position-memberships", Handler: h.assignPosition},
-		{Method: "GET", Path: "/admin/programs", Handler: h.programs}, {Method: "POST", Path: "/admin/programs", Handler: h.saveProgram}, {Method: "GET", Path: "/admin/programs/{id}", Handler: h.program}, {Method: "PUT", Path: "/admin/programs/{id}", Handler: h.saveProgram}, {Method: "POST", Path: "/admin/programs/{id}/enroll", Handler: h.enroll}, {Method: "POST", Path: "/admin/programs/{id}/run", Handler: h.runProgram},
-		{Method: "GET", Path: "/admin/competencies", Handler: h.competencies}, {Method: "POST", Path: "/admin/competencies", Handler: h.saveCompetency}, {Method: "PUT", Path: "/admin/competencies/{id}", Handler: h.saveCompetency}, {Method: "GET", Path: "/admin/competency-matrix", Handler: h.matrix},
-		{Method: "GET", Path: "/admin/practice-templates", Handler: h.templates}, {Method: "POST", Path: "/admin/practice-templates", Handler: h.saveTemplate}, {Method: "PUT", Path: "/admin/practice-templates/{id}", Handler: h.saveTemplate},
-		{Method: "GET", Path: "/admin/practice-assignments", Handler: h.practices}, {Method: "POST", Path: "/admin/practice-assignments", Handler: h.assignPractice}, {Method: "POST", Path: "/admin/practice-assignments/{id}/submit", Handler: h.submitPractice},
-		{Method: "GET", Path: "/admin/workforce-analytics", Handler: h.analytics},
-		{Method: "GET", Path: "/employee/programs", Handler: h.employeePrograms}, {Method: "GET", Path: "/employee/programs/{id}", Handler: h.employeeProgram}, {Method: "POST", Path: "/employee/programs/{id}/steps/{step_id}/materials/{block_id}/complete", Handler: h.completeMaterial},
-		{Method: "GET", Path: "/employee/skills", Handler: h.matrix}, {Method: "GET", Path: "/employee/mentoring", Handler: h.practices}, {Method: "POST", Path: "/employee/mentoring/{id}/submit", Handler: h.submitPractice},
+		{Method: "GET", Path: "/admin/programs", Handler: h.programs},
+		{Method: "POST", Path: "/admin/programs", Handler: h.saveProgram},
+		{Method: "GET", Path: "/admin/programs/{id}", Handler: h.program},
+		{Method: "PUT", Path: "/admin/programs/{id}", Handler: h.saveProgram},
+		{Method: "POST", Path: "/admin/programs/{id}/enroll", Handler: h.enroll},
+		{Method: "POST", Path: "/admin/programs/{id}/run", Handler: h.runProgram},
+		{Method: "GET", Path: "/employee/programs", Handler: h.employeePrograms},
+		{Method: "GET", Path: "/employee/programs/{id}", Handler: h.employeeProgram},
+		{Method: "POST", Path: "/employee/programs/{id}/steps/{step_id}/materials/{block_id}/complete", Handler: h.completeMaterial},
 	}
 }
 

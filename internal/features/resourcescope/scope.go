@@ -130,6 +130,14 @@ func Replace(ctx context.Context, tx pool.Tx, org, id uuid.UUID, ids []uuid.UUID
 func ReadFilter(table, key, alias string, adminArg, idsArg int) string {
 	return fmt.Sprintf(` AND (NOT $%d::boolean OR NOT EXISTS(SELECT 1 FROM lmsapp.%s rs WHERE rs.organization_id=%s.organization_id AND rs.%s=%s.id) OR EXISTS(SELECT 1 FROM lmsapp.%s rs WHERE rs.organization_id=%s.organization_id AND rs.%s=%s.id AND rs.subdivision_id=ANY($%d::uuid[])))`, adminArg, table, alias, key, alias, table, alias, key, alias, idsArg)
 }
+
+// InSubdivision matches both organization-wide resources and resources explicitly
+// available in the given subdivision. The arguments are SQL identifiers or
+// expressions supplied by the calling query, never request values.
+func InSubdivision(table, key, org, resource, subdivision string) string {
+	rows := fmt.Sprintf(" FROM lmsapp.%s s WHERE s.organization_id=%s AND s.%s=%s", table, org, key, resource)
+	return "(NOT EXISTS(SELECT 1" + rows + ") OR EXISTS(SELECT 1" + rows + " AND s.subdivision_id=" + subdivision + "))"
+}
 func Media(ctx context.Context, q Queryer, p coreauth.Principal, assetID uuid.UUID, resourceIDs []uuid.UUID, kind string) error {
 	var ids []uuid.UUID
 	var actualKind string

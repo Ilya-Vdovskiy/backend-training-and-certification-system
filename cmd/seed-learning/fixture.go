@@ -216,15 +216,19 @@ func buildFixture() []orgFixture {
 				c.SubdivisionIDs = []uuid.UUID{o.SubdivisionIDs[0]}
 			}
 			items := []struct {
-				typ, name, description, instructions string
-				content                              any
+				typ, name, description, text string
+				steps                        []string
 			}{
-				{"information", spec.guide, "Порядок подготовки рабочей зоны.", "1. Проверьте расписание.\n2. Подготовьте оборудование.\n3. Сообщите ответственному о готовности.", map[string]any{"steps": []string{"Проверить расписание", "Подготовить зону", "Подтвердить готовность"}}},
-				{"service", spec.service, "Последовательность обслуживания гостя.", "1. Уточните запрос.\n2. Проверьте доступность.\n3. Подтвердите детали.", map[string]any{"steps": []string{"Уточнить запрос", "Проверить доступность", "Подтвердить результат"}}},
-				{"information", "Контакты и эскалация", "К кому обратиться при сложном вопросе.", "**Сначала** сообщите дежурному администратору. При угрозе безопасности используйте локальный план действий.", map[string]any{"sections": []string{"Дежурный администратор", "Ответственный за безопасность"}}},
+				{"information", spec.guide, "Порядок подготовки рабочей зоны.", "**До начала смены** подготовьте рабочее место.", []string{"Проверьте расписание", "Подготовьте оборудование", "Сообщите ответственному о готовности"}},
+				{"service", spec.service, "Последовательность обслуживания гостя.", "Уточните, какую помощь ожидает гость.", []string{"Уточните запрос", "Проверьте доступность", "Подтвердите детали"}},
+				{"information", "Контакты и эскалация", "К кому обратиться при сложном вопросе.", "**Сначала** сообщите дежурному администратору. При угрозе безопасности используйте локальный план действий.", []string{"Дежурный администратор", "Ответственный за безопасность"}},
 			}
 			for j, item := range items {
-				c.Items = append(c.Items, itemFixture{record: rec(fmt.Sprintf("%s/item/%d", key, j+1)), Type: item.typ, Name: item.name, Description: item.description, Instructions: item.instructions, Position: j + 1, Content: jsonValue(item.content)})
+				blocks := []map[string]any{
+					{"type": "text", "position": 1, "content": map[string]any{"text": item.text}},
+					{"type": "list", "position": 2, "content": map[string]any{"items": item.steps}},
+				}
+				c.Items = append(c.Items, itemFixture{record: rec(fmt.Sprintf("%s/item/%d", key, j+1)), Type: item.typ, Name: item.name, Description: item.description, Position: j + 1, Content: jsonValue(map[string]any{"blocks": blocks})})
 			}
 			o.Collections = append(o.Collections, c)
 		}

@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:18.1-bookworm
+    image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
     container_name: training-system-env-postgres
     environment:
       - POSTGRES_USER=${POSTGRES_USER}

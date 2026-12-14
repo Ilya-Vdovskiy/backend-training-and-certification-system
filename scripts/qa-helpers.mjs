@@ -26,7 +26,7 @@ export class Client{
  post(path,body,expected=200,extra){return this.call("POST",path,body,expected,extra)}
  async login(account,expected=200){
   const auth=await this.post("/auth/login",{login:account.login,password:account.password},expected);if(expected!==200)return this;
-  if(!this.cookie){assert.ok(auth.access_token);this.token=auth.access_token}else assert.ok(!auth.access_token&&this.cookies.get("lms_session"));
+  if(!this.cookie){assert.ok(auth.access_token);this.token=auth.access_token}else assert.ok(!auth.access_token&&this.cookies.get(base.protocol === "https:" ? "__Host-lms_session" : "lms_session"));
   const me=await this.get("/auth/me");
   if(me.must_change_password){const next=password();await this.post("/auth/change-password",{current_password:account.password,new_password:next},204);account.password=next;this.token="";await this.login(account)}
   return this;

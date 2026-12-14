@@ -91,9 +91,13 @@ func (v Input) Validate() error {
 		return fmt.Errorf("at least one question is required: %w", errInvalid)
 	}
 	positions := map[int]bool{}
+	questionIDs := map[uuid.UUID]bool{}
 	for _, q := range v.Questions {
 		if q.ID != uuid.Nil {
-			return fmt.Errorf("question IDs are server assigned: %w", errInvalid)
+			if questionIDs[q.ID] {
+				return fmt.Errorf("duplicate question ID: %w", errInvalid)
+			}
+			questionIDs[q.ID] = true
 		}
 		if strings.TrimSpace(q.Text) == "" || q.Position < 1 || q.Position > 2147483647 || positions[q.Position] || q.Points < 1 || q.Points > 2147483647 {
 			return fmt.Errorf("invalid question text, position or points: %w", errInvalid)
@@ -113,8 +117,15 @@ func (v Input) Validate() error {
 		}
 		correct := 0
 		optionPositions := map[int]bool{}
+		optionIDs := map[uuid.UUID]bool{}
 		for _, o := range q.Options {
-			if o.ID != uuid.Nil || strings.TrimSpace(o.Text) == "" || o.Position < 1 || o.Position > 2147483647 || optionPositions[o.Position] {
+			if o.ID != uuid.Nil {
+				if optionIDs[o.ID] {
+					return fmt.Errorf("duplicate option ID: %w", errInvalid)
+				}
+				optionIDs[o.ID] = true
+			}
+			if strings.TrimSpace(o.Text) == "" || o.Position < 1 || o.Position > 2147483647 || optionPositions[o.Position] {
 				return fmt.Errorf("invalid option text or position: %w", errInvalid)
 			}
 			optionPositions[o.Position] = true

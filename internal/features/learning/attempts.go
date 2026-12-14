@@ -10,6 +10,7 @@ import (
 	"time"
 
 	coreauth "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/auth"
+	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/core/maintenance"
 	"github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/features/adminapi"
 	pool "github.com/Ilya-Vdovskiy/backend-training-and-certification-system/internal/postgres/pool"
 	"github.com/google/uuid"
@@ -32,6 +33,7 @@ type questionSnapshot struct {
 }
 type examSnapshot struct {
 	Title               string             `json:"title"`
+	CourseTitle         *string            `json:"course_title,omitempty"`
 	PassingScorePercent int                `json:"passing_score_percent"`
 	MaxPoints           int                `json:"max_points"`
 	Questions           []questionSnapshot `json:"questions"`
@@ -62,7 +64,6 @@ type Attempt struct {
 	WorkforceStepID     *uuid.UUID       `json:"workforce_step_id"`
 	ProgramEnrollmentID *uuid.UUID       `json:"program_enrollment_id"`
 	CycleAttemptNumber  *int             `json:"cycle_attempt_number"`
-	CourseVersion       *int             `json:"course_version"`
 	CourseTitle         *string          `json:"course_title"`
 	ID                  uuid.UUID        `json:"id"`
 	ExamID              uuid.UUID        `json:"exam_id"`
@@ -90,12 +91,12 @@ type Attempt struct {
 	snapshot            examSnapshot
 }
 
-const attemptColumns = `a.id,a.exam_id,a.course_id,a.status::text,a.attempt_number,a.started_at,a.deadline_at,a.finished_at,a.score_points,a.score_percent,a.snapshot,a.saved_answers,a.reviewed_at,a.reviewer_id,a.user_id,(SELECT c.version FROM lmsapp.courses c WHERE c.organization_id=a.organization_id AND c.id=a.course_id),(SELECT c.title FROM lmsapp.courses c WHERE c.organization_id=a.organization_id AND c.id=a.course_id),a.workforce_step_id,a.cycle_attempt_number,(SELECT enrollment_id FROM lmsapp.workforce_enrollment_steps s WHERE s.id=a.workforce_step_id AND s.organization_id=a.organization_id)`
+const attemptColumns = `a.id,a.exam_id,a.course_id,a.status::text,a.attempt_number,a.started_at,a.deadline_at,a.finished_at,a.score_points,a.score_percent,a.snapshot,a.saved_answers,a.reviewed_at,a.reviewer_id,a.user_id,COALESCE(a.snapshot->>'course_title',(SELECT c.title FROM lmsapp.courses c WHERE c.organization_id=a.organization_id AND c.id=a.course_id)),a.workforce_step_id,a.cycle_attempt_number,(SELECT enrollment_id FROM lmsapp.workforce_enrollment_steps s WHERE s.id=a.workforce_step_id AND s.organization_id=a.organization_id)`
 
 func scanAttempt(row pool.Row) (Attempt, error) {
 	var a Attempt
 	var snapshot, answers []byte
-	err := row.Scan(&a.ID, &a.ExamID, &a.CourseID, &a.Status, &a.AttemptNumber, &a.StartedAt, &a.DeadlineAt, &a.FinishedAt, &a.ScorePoints, &a.ScorePercent, &snapshot, &answers, &a.ReviewedAt, &a.ReviewerID, &a.UserID, &a.CourseVersion, &a.CourseTitle, &a.WorkforceStepID, &a.CycleAttemptNumber, &a.ProgramEnrollmentID)
+	err := row.Scan(&a.ID, &a.ExamID, &a.CourseID, &a.Status, &a.AttemptNumber, &a.StartedAt, &a.DeadlineAt, &a.FinishedAt, &a.ScorePoints, &a.ScorePercent, &snapshot, &answers, &a.ReviewedAt, &a.ReviewerID, &a.UserID, &a.CourseTitle, &a.WorkforceStepID, &a.CycleAttemptNumber, &a.ProgramEnrollmentID)
 	if err != nil {
 		return a, err
 	}
@@ -161,7 +162,7 @@ func loadAttempt(ctx context.Context, q queryer, p coreauth.Principal, id uuid.U
 }
 func buildSnapshot(ctx context.Context, q queryer, org, exam uuid.UUID, title string, passing int, shuffle bool) (examSnapshot, error) {
 	s := examSnapshot{Title: title, PassingScorePercent: passing, Questions: []questionSnapshot{}}
-	rows, err := q.Query(ctx, `SELECT id,type::text,question_text,position,points,explanation FROM lmsapp.questions WHERE organization_id=$1 AND exam_id=$2 ORDER BY position,id`, org, exam)
+	rows, err := q.Query(ctx, `SELECT id,type::text,question_text,position,points,explanation FROM lmsapp.active_questions WHERE organization_id=$1 AND exam_id=$2 ORDER BY position,id`, org, exam)
 	if err != nil {
 		return s, err
 	}
@@ -186,7 +187,7 @@ func buildSnapshot(ctx context.Context, q queryer, org, exam uuid.UUID, title st
 	if len(s.Questions) == 0 || s.MaxPoints <= 0 {
 		return s, conflict("test has no questions")
 	}
-	opts, err := q.Query(ctx, `SELECT o.question_id,o.id,o.option_text,o.position,o.is_correct FROM lmsapp.question_options o JOIN lmsapp.questions q ON q.id=o.question_id AND q.organization_id=o.organization_id WHERE o.organization_id=$1 AND q.exam_id=$2 ORDER BY o.position,o.id`, org, exam)
+	opts, err := q.Query(ctx, `SELECT o.question_id,o.id,o.option_text,o.position,o.is_correct FROM lmsapp.active_question_options o JOIN lmsapp.active_questions q ON q.id=o.question_id AND q.organization_id=o.organization_id WHERE o.organization_id=$1 AND q.exam_id=$2 ORDER BY o.position,o.id`, org, exam)
 	if err != nil {
 		return s, err
 	}
@@ -246,9 +247,9 @@ func (h *Handler) startAttempt(w http.ResponseWriter, r *http.Request) {
 		respond(w, err)
 		return
 	}
+	var courseTitle *string
 	if course != nil {
-		var locked uuid.UUID
-		if err = tx.QueryRow(ctx, `SELECT id FROM lmsapp.courses WHERE organization_id=$1 AND id=$2 FOR UPDATE`, p.OrganizationID, course).Scan(&locked); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT title FROM lmsapp.courses WHERE organization_id=$1 AND id=$2 FOR UPDATE`, p.OrganizationID, course).Scan(&courseTitle); err != nil {
 			respond(w, err)
 			return
 		}
@@ -318,6 +319,7 @@ func (h *Handler) startAttempt(w http.ResponseWriter, r *http.Request) {
 		respond(w, err)
 		return
 	}
+	snapshot.CourseTitle = courseTitle
 	encoded, err := json.Marshal(snapshot)
 	if err != nil {
 		respond(w, err)
@@ -346,7 +348,16 @@ func (h *Handler) startAttempt(w http.ResponseWriter, r *http.Request) {
 func isExpired(a Attempt, now time.Time) bool {
 	return a.Status == "in_progress" && a.DeadlineAt != nil && !now.Before(*a.DeadlineAt)
 }
-func (h *Handler) attempt(w http.ResponseWriter, r *http.Request)     { h.attemptAction(w, r, "get") }
+func (h *Handler) attempt(w http.ResponseWriter, r *http.Request) {
+	release, ok := maintenance.Default.Enter()
+	if !ok {
+		w.Header().Set("Retry-After", "30")
+		adminapi.Error(w, http.StatusServiceUnavailable, "maintenance in progress; retry shortly")
+		return
+	}
+	defer release()
+	h.attemptAction(w, r, "get")
+}
 func (h *Handler) saveAnswers(w http.ResponseWriter, r *http.Request) { h.attemptAction(w, r, "save") }
 func (h *Handler) submitAttempt(w http.ResponseWriter, r *http.Request) {
 	h.attemptAction(w, r, "submit")

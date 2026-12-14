@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -126,7 +127,14 @@ func (h *Handler) Analytics(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "analytics activity rows", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"summary": s, "daily_activity": activity})
+	var bottlenecks, weakQuestions json.RawMessage
+	if err := h.pool.QueryRow(ctx, trainingDetailsQuery, p.OrganizationID, p.ScopeIDs()).Scan(&bottlenecks, &weakQuestions); err != nil {
+		internalError(w, "analytics training details", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"summary": s, "daily_activity": activity, "bottlenecks": bottlenecks, "weak_questions": weakQuestions,
+	})
 }
 
 func scanReport(row interface{ Scan(...any) error }) (ReportRow, error) {
@@ -244,7 +252,13 @@ func (h *Handler) ExportCSV(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="training-report.csv"`)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
+	// Excel uses the BOM to identify UTF-8 when opening a local CSV file.
+	if _, err := io.WriteString(w, "\ufeff"); err != nil {
+		slog.Error("write report CSV BOM", "error", err)
+		return
+	}
 	csvw := csv.NewWriter(w)
+	csvw.UseCRLF = true
 	_ = csvw.Write([]string{"user_id", "employee_name", "subdivision_id", "course_id", "course_title", "assigned_at", "due_at", "progress_status", "progress_percent", "completed_at", "exam_status", "exam_score_percent", "exam_finished_at", "exam_id", "content_type"})
 	for _, item := range items {
 		_ = csvw.Write([]string{
